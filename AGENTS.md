@@ -63,8 +63,8 @@ Located at `.agents/skills/overlay-tools/`. Requires [uv](https://github.com/ast
 # Version bump
 .agents/skills/overlay-tools/bin/update-ebuild -y -v 1.2.3 category/package
 
-# With MY_PV mapping (for packages like warp)
-.agents/skills/overlay-tools/bin/update-ebuild -y -v 0.2026.06.03.09.49_p00 -m "0.2026.06.03.09.49.stable_00" x11-terms/warp
+# With MY_PV mapping (when the upstream version string differs from PV)
+.agents/skills/overlay-tools/bin/update-ebuild -y -v 1.2.3_p00 -m "1.2.3.stable_00" category/package
 
 # Dry run to preview
 .agents/skills/overlay-tools/bin/update-ebuild -n -v 2.0.0 net-im/goofcord
@@ -94,6 +94,10 @@ unpack→install; it does not install runtime dependencies or run the app. Only 
 T3 desktop packages are deprecated. Respect `metadata/update-exclusions.json`
 before checking or bumping versions. Portage owns the OpenRC adapter only;
 upstream manages the per-user runtime.
+
+### Manually pinned packages
+
+`sys-apps/rex-bin` is re-pinned by hand; see `sys-apps/rex-bin/REPIN.md`.
 
 ### Automated Updates (GitHub Actions)
 
@@ -168,6 +172,23 @@ DEPEND="${RDEPEND}"
 - Use `${variable}` not `$variable`
 - Conditions: `[[ ... ]]` not `[ ... ]`
 - Line length: Keep under 80-100 chars
+
+### Documentation Placement
+- Package-specific procedures and notes (re-pin recipes, upgrade steps, quirks)
+  live beside the package in `<category>/<package>/`. `AGENTS.md` carries
+  conventions and at most a one-line pointer.
+- User-facing post-install information comes from `readme.gentoo` / elog, not
+  from a hand-written guide installed with `dodoc`.
+
+### Generated Files
+- `Manifest` and `metadata/md5-cache/` are generated output. Regenerate them
+  with the tools (`ebuild ... manifest`, then `egencache --update`), in that
+  order.
+- Never hand-edit a cache line to match what other packages look like. If a
+  regeneration produces an ordering-only diff, commit the generated output;
+  matching style by hand desynchronises the file from its generator.
+- For a worktree, point the repo name at it with `--repositories-configuration`
+  rather than editing repo config.
 
 ### Import/Inherit Patterns
 ```bash
@@ -445,7 +466,7 @@ Signed-off-by: Name <email@example.com>
 
 ### Example from this overlay
 ```
-x11-terms/warp: add 0.2026.06.03.09.49_p00, drop 0.2026.05.13.09.15_pre00
+media-video/lossless-cut: add 3.70.1, drop 3.67.2
 ```
 
 ---
@@ -489,6 +510,7 @@ turbo-overlay/
 
 ### Migrations
 - **deprecated/vesktop-bin** was removed. Users should install `net-im/vesktop` from the GURU overlay (see `README.md`).
+- **x11-terms/warp** was removed (see `README.md`).
 
 ---
 

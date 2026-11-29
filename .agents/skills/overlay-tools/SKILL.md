@@ -91,11 +91,8 @@ ebuilds and Manifests; do not automatically uninstall existing packages.
 # Version bump
 .agents/skills/overlay-tools/bin/update-ebuild -y -v 1.2.3 media-video/hayase-bin
 
-# Preview a verified new release with MY_PV mapping. Set both values first;
-# applying a bump to a version already in the checkout is rejected.
-.agents/skills/overlay-tools/bin/update-ebuild --dry-run \
-  -v "${GENTOO_VERSION:?Set the new Gentoo version}" \
-  -m "${UPSTREAM_VERSION:?Set the verified upstream version}" x11-terms/warp
+# With MY_PV mapping
+.agents/skills/overlay-tools/bin/update-ebuild -y -v 1.2.3_p00 -m "1.2.3.stable_00" category/package
 
 # Dry run
 .agents/skills/overlay-tools/bin/update-ebuild -n -v 2.0.0 net-im/goofcord
@@ -114,7 +111,7 @@ ebuilds and Manifests; do not automatically uninstall existing packages.
 | `-s, --skip-git` | Skip git operations |
 | `-l, --lenient` | Allow non-standard version formats |
 | `-k, --keep-old` | Keep old ebuild |
-| `--skip-manifest` | Skip Manifest update; Git-backed runs require `--skip-git`, otherwise rejected |
+| `--skip-manifest` | Skip the Manifest update. In a Git checkout, pair with `--skip-git`. |
 | `-y, --yes` | Auto-commit without prompting |
 | `--pr` | Create PR after committing (implies -y) |
 | `--base BRANCH` | Base branch for PR |
@@ -153,7 +150,9 @@ Build once (`--build`); subsequent calls reuse the local Docker image and exit 2
 if it is missing. `docker/run-ebuild` is mounted from the checkout on each run,
 so script changes do not need a rebuild. Use an
 explicit PR checkout path rather than whichever branch happens to be current.
-The overlay is bind-mounted read-only; Portage's distfiles, workdir and image
+The overlay is bind-mounted read-only and copied inside the container into a
+world-readable tree (without `.git` or `.venv`), so host permissions such as a
+umask 077 checkout do not matter; Portage's distfiles, workdir and image
 are ephemeral. An exit code of zero means fetch/Manifest validation and
 unpack→install phases succeeded and the requested staged paths exist. It does
 **not** prove that RDEPEND is complete, the package is installed, or its GUI
