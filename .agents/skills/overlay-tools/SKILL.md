@@ -111,13 +111,17 @@ ebuilds and Manifests; do not automatically uninstall existing packages.
 | `-s, --skip-git` | Skip git operations |
 | `-l, --lenient` | Allow non-standard version formats |
 | `-k, --keep-old` | Keep old ebuild |
-| `--skip-manifest` | Skip Manifest update (for CI) |
+| `--skip-manifest` | Skip the Manifest update. In a Git checkout, pair with `--skip-git`. |
 | `-y, --yes` | Auto-commit without prompting |
 | `--pr` | Create PR after committing (implies -y) |
 | `--base BRANCH` | Base branch for PR |
 | `--branch BRANCH` | Override feature branch name |
 | `--draft` | Create PR as draft |
 | `--upstream-url URL` | Upstream release URL for PR body |
+
+Normal bumps retain two previous non-live ebuilds plus the new version, three
+total. Live ebuilds are retained separately. `OVERLAY_TOOLS_KEEP_VERSIONS`
+overrides the total non-live retention count with a positive integer.
 
 ### test-ebuild
 
