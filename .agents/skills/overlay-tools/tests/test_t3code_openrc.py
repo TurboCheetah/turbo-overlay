@@ -27,15 +27,23 @@ COMMITTED_UPDATE = {
 }
 
 
-@pytest.fixture(params=["", "-r4"], ids=["legacy-r2-r3", "r4"])
+@pytest.fixture(params=["", "-r4"], ids=["legacy-r3", "r4-r5"])
+def helper(request):
+    return FILES / f"t3code-openrc{request.param}"
+
+
+@pytest.fixture(
+    params=[("", ""), ("-r4", "-r4"), ("-r4", "-r5")],
+    ids=["legacy-r3", "r4", "r5"],
+)
 def adapter(request):
-    suffix = request.param
-    return FILES / f"t3code-openrc{suffix}", FILES / f"t3code.initd{suffix}"
+    helper_suffix, init_suffix = request.param
+    return FILES / f"t3code-openrc{helper_suffix}", FILES / f"t3code.initd{init_suffix}"
 
 
 @pytest.fixture
-def invoke(adapter):
-    return partial(invoke_helper, adapter[0])
+def invoke(helper):
+    return partial(invoke_helper, helper)
 
 
 @pytest.fixture
@@ -86,8 +94,8 @@ def state(home, value=None):
     return path
 
 
-def test_check_accepts_complete_runtime_without_writes_or_execution(home, adapter, invoke):
-    value = COMMITTED_UPDATE if adapter[0].name.endswith("-r4") else None
+def test_check_accepts_complete_runtime_without_writes_or_execution(home, helper, invoke):
+    value = COMMITTED_UPDATE if helper.name.endswith("-r4") else None
     version = value["activeVersion"] if value else VERSION
     runtime(home, version)
     state(home, value)
@@ -133,7 +141,7 @@ def test_check_rejects_damaged_runtime(home, damage, invoke):
     assert invoke(home, "check").returncode != 0
 
 
-@pytest.mark.parametrize("adapter", ["-r4"], indirect=True)
+@pytest.mark.parametrize("helper", ["-r4"], indirect=True)
 @pytest.mark.parametrize("token", ["NaN", "Infinity", "01", "+1", ".1", "1."])
 def test_check_rejects_non_json_tokens_accepted_by_jq(home, token, invoke):
     runtime(home, UPDATED_VERSION)
@@ -153,7 +161,7 @@ def recording_runtime(home, version=VERSION):
     return directory
 
 
-def test_run_resolves_active_version_and_sets_safe_environment(home, adapter, invoke):
+def test_run_resolves_active_version_and_sets_safe_environment(home, helper, invoke):
     recording_runtime(home)
     path = state(home)
     extra = {
@@ -179,7 +187,7 @@ def test_run_resolves_active_version_and_sets_safe_environment(home, adapter, in
     assert "fixture output" in (home / "userdata/logs/openrc.log").read_text()
     updated = (
         COMMITTED_UPDATE
-        if adapter[0].name.endswith("-r4")
+        if helper.name.endswith("-r4")
         else {"protocol": 3, "activeVersion": "1.2.3+build.4"}
     )
     version = updated["activeVersion"]
@@ -280,12 +288,27 @@ def invoke_hook(adapter, home, sandbox, action="start_pre", config=None, su_stat
         "    sys.exit(subprocess.call(['/bin/sh', os.environ['TEST_HELPER'], 'check']))\n"
         "elif name == 'tailscale':\n"
         "    if sys.argv[1] == 'status':\n"
-        "        print(json.dumps({'BackendState': os.environ.get('BACKEND_STATE', 'Running')}))\n"
+        "        tags = [t for t in os.environ.get('SELF_TAGS', '').split(',') if t]\n"
+        "        state = os.environ.get('BACKEND_STATE', 'Running')\n"
+        "        payload = {'BackendState': state, 'Self': {}}\n"
+        "        if tags:\n"
+        "            payload['Self']['Tags'] = tags\n"
+        "        print(json.dumps(payload))\n"
         "    elif sys.argv[2] == 'status':\n"
-        "        port = os.environ.get('t3code_tailscale_https_port', '9443')\n"
-        "        print(json.dumps({'TCP': {port: {'HTTPS': True}}, 'Web': {\n"
-        "            'fixture.ts.net:' + port: {'Handlers': {'/': {\n"
-        "                'Proxy': os.environ.get('t3code_tailscale_target', '')}}}}}))\n"
+        "        service = os.environ.get('SERVE_READBACK_SERVICE', "
+        "os.environ.get('t3code_tailscale_service', ''))\n"
+        "        default_port = '443' if service else '9443'\n"
+        "        port = os.environ.get('SERVE_READBACK_PORT', "
+        "os.environ.get('t3code_tailscale_https_port', '') or default_port)\n"
+        "        target = os.environ.get('SERVE_READBACK_TARGET', "
+        "os.environ.get('t3code_tailscale_target', ''))\n"
+        "        if service:\n"
+        "            label = service.removeprefix('svc:')\n"
+        "            print(json.dumps({'Services': {service: {'TCP': {port: {'HTTPS': True}}, "
+        "'Web': {label + '.fixture.ts.net:' + port: {'Handlers': {'/': {'Proxy': target}}}}}}}))\n"
+        "        else:\n"
+        "            print(json.dumps({'TCP': {port: {'HTTPS': True}}, 'Web': {\n"
+        "                'fixture.ts.net:' + port: {'Handlers': {'/': {'Proxy': target}}}}}))\n"
         "    elif 'off' not in sys.argv: sys.exit(int(os.environ.get('SERVE_STATUS', '0')))\n"
         "elif name == 'curl':\n"
         '    print(\'{"serverVersion":"1.2.3"}\')\n'
@@ -316,6 +339,8 @@ def invoke_hook(adapter, home, sandbox, action="start_pre", config=None, su_stat
         'if [ "$2" = start_pre ]; then\n'
         ' printf "command=%s\\nargs=%s\\nuser=%s\\ndirectory=%s\\nsupervisor=%s\\n" '
         '"$command" "$command_args" "$command_user" "$directory" "$supervisor"\n'
+        ' printf "respawn_delay=%s\\nrespawn_max=%s\\nrespawn_period=%s\\nretry=%s\\n" '
+        '"$respawn_delay" "$respawn_max" "$respawn_period" "$retry"\n'
         " /usr/bin/env\nfi\n"
     )
     result = subprocess.run(
@@ -513,12 +538,12 @@ def test_initialize_rejects_multiline_version_even_if_directory_exists(home, inv
     assert not (home / "runtime/service-state.json").exists()
 
 
-def test_initialize_race_has_one_private_complete_winner(home, adapter):
+def test_initialize_race_has_one_private_complete_winner(home, helper):
     runtime(home)
     env = dict(os.environ, T3CODE_HOME=str(home))
     processes = [
         subprocess.Popen(
-            ["/bin/sh", str(adapter[0]), "initialize", VERSION],
+            ["/bin/sh", str(helper), "initialize", VERSION],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -534,7 +559,7 @@ def test_initialize_race_has_one_private_complete_winner(home, adapter):
     assert not list(path.parent.glob(".openrc-state.*"))
 
 
-def test_user_paths_with_repeated_spaces_and_shell_characters_stay_literal(sandbox, invoke, hook):
+def test_user_paths_with_repeated_spaces_and_shell_characters_stay_literal(sandbox, adapter, hook):
     home = sandbox / "user  'quoted' $(touch OWNED); $HOME" / ".t3"
     home.mkdir(parents=True)
     recording_runtime(home)
@@ -543,7 +568,7 @@ def test_user_paths_with_repeated_spaces_and_shell_characters_stay_literal(sandb
     assert result.returncode == 0, result.stderr
     # Only a constant reaches OpenRC's root-side eval-based supervisor.
     assert "directory=/\n" in result.stdout
-    run = invoke(home, "run")
+    run = invoke_helper(adapter[0], home, "run")
     assert run.returncode == 0, run.stderr
     env = dict(line.split("=", 1) for line in (home / "environment").read_text().splitlines())
     assert env["HOME"] == str(home.parent)
@@ -576,7 +601,7 @@ def test_check_rejects_protocol_two(home, invoke):
     assert "protocol" in result.stderr.lower()
 
 
-def test_check_rejects_fifo_state_without_hanging(home, adapter):
+def test_check_rejects_fifo_state_without_hanging(home, helper):
     """A FIFO must be rejected instead of blocking OpenRC's preflight forever."""
     runtime(home)
     path = home / "runtime/service-state.json"
@@ -585,7 +610,7 @@ def test_check_rejects_fifo_state_without_hanging(home, adapter):
     env = dict(os.environ, T3CODE_HOME=str(home), HOME=str(home.parent))
     try:
         result = subprocess.run(
-            ["/bin/sh", str(adapter[0]), "check"],
+            ["/bin/sh", str(helper), "check"],
             env=env,
             capture_output=True,
             text=True,
@@ -600,7 +625,7 @@ def test_check_rejects_fifo_state_without_hanging(home, adapter):
     assert "initialize" not in result.stderr.lower()
 
 
-@pytest.mark.parametrize("adapter", ["-r4"], indirect=True)
+@pytest.mark.parametrize("helper", ["-r4"], indirect=True)
 @pytest.mark.parametrize("dangling", [False, True], ids=["regular-target", "dangling"])
 def test_r4_check_rejects_final_state_symlink(home, sandbox, invoke, dangling):
     runtime(home)
@@ -617,7 +642,7 @@ def test_r4_check_rejects_final_state_symlink(home, sandbox, invoke, dangling):
     assert path.is_symlink()
 
 
-@pytest.mark.parametrize("adapter", ["-r4"], indirect=True)
+@pytest.mark.parametrize("adapter", [("-r4", "-r4"), ("-r4", "-r5")], indirect=True)
 def test_r4_preflight_passes_through_fresh_setup_hint(home, sandbox, hook):
     runtime(home)
     result, events = hook(home, sandbox)
@@ -630,7 +655,7 @@ def test_r4_preflight_passes_through_fresh_setup_hint(home, sandbox, hook):
     assert not (home / "runtime/service-state.json").exists()
 
 
-@pytest.mark.parametrize("adapter", ["-r4"], indirect=True)
+@pytest.mark.parametrize("helper", ["-r4"], indirect=True)
 @pytest.mark.parametrize("case", ["malformed", "unsupported", "incomplete", "inaccessible"])
 def test_r4_check_omits_fresh_setup_hint_for_other_failures(home, invoke, case):
     directory = runtime(home)
@@ -652,3 +677,164 @@ def test_r4_check_omits_fresh_setup_hint_for_other_failures(home, invoke, case):
             path.parent.chmod(0o700)
     assert result.returncode != 0
     assert "initialize" not in result.stderr.lower()
+
+
+SERVICE_PROXY = {
+    "t3code_tailscale": "true",
+    "t3code_tailscale_service": "svc:t3code",
+    "t3code_tailscale_target": "http://127.0.0.1:3773",
+    "t3code_proxy_retries": "2",
+    "SELF_TAGS": "tag:services",
+}
+
+
+@pytest.mark.parametrize("adapter", [("-r4", "-r5")], indirect=True)
+@pytest.mark.parametrize(
+    ("port_override", "expected_port"),
+    [({}, "443"), ({"t3code_tailscale_https_port": "8443"}, "8443")],
+    ids=["default-443", "custom-8443"],
+)
+def test_r5_tailscale_service_lifecycle_and_readback(
+    home, sandbox, hook, port_override, expected_port
+):
+    runtime(home)
+    state(home)
+    config = SERVICE_PROXY | port_override
+    pre, events = hook(home, sandbox, config=config)
+    assert pre.returncode == 0, pre.stderr
+    assert any(e["command"] == "tailscale" and e["args"] == ["status", "--json"] for e in events)
+    assert not any(e["command"] == "tailscale" and e["args"][0] == "serve" for e in events)
+
+    post, events = hook(home, sandbox, "start_post", config)
+    assert post.returncode == 0, post.stderr
+    assert any(
+        e["command"] == "tailscale"
+        and e["args"]
+        == [
+            "serve",
+            "--bg",
+            "--service=svc:t3code",
+            f"--https={expected_port}",
+            "http://127.0.0.1:3773",
+        ]
+        for e in events
+    )
+    assert any(
+        e["command"] == "tailscale" and e["args"] == ["serve", "status", "--json"] for e in events
+    )
+
+    stop, events = hook(home, sandbox, "stop_post", config)
+    assert stop.returncode == 0, stop.stderr
+    assert any(
+        e["command"] == "tailscale"
+        and e["args"]
+        == ["serve", "--service=svc:t3code", f"--https={expected_port}", "--set-path=/", "off"]
+        for e in events
+    )
+
+    dependency, _ = hook(home, sandbox, "depend", config)
+    lines = dependency.stdout.splitlines()
+    assert "need localmount" in lines
+    assert "need net" in lines
+    assert "need tailscale" in lines
+
+
+@pytest.mark.parametrize("adapter", [("-r4", "-r5")], indirect=True)
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"SERVE_READBACK_SERVICE": ""},
+        {"SERVE_READBACK_TARGET": "http://127.0.0.1:9999"},
+        {"SERVE_READBACK_PORT": "8443"},
+    ],
+    ids=["node-only-readback", "wrong-target", "wrong-port"],
+)
+def test_r5_tailscale_service_rejects_mismatched_readback(home, sandbox, hook, override):
+    runtime(home)
+    state(home)
+    post, _ = hook(home, sandbox, "start_post", SERVICE_PROXY | override)
+    assert post.returncode != 0
+    assert "service target" in post.stderr.lower()
+
+
+@pytest.mark.parametrize("adapter", [("-r4", "-r5")], indirect=True)
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"t3code_tailscale_service": "t3code"},
+        {"t3code_tailscale_service": "svc:"},
+        {"t3code_tailscale_service": "svc:-bad"},
+        {"t3code_tailscale_service": "svc:bad-"},
+        {"t3code_tailscale_service": "svc:Bad"},
+        {"t3code_tailscale_service": "svc:bad_name"},
+        {"t3code_tailscale_service": "svc:bad name"},
+        {"t3code_tailscale_service": "svc:" + "a" * 64},
+        {"t3code_tailscale_https_port": "0443"},
+        {"t3code_port": "03773", "t3code_tailscale_target": "http://127.0.0.1:03773"},
+        {"t3code_user": "-service"},
+    ],
+)
+def test_r5_rejects_invalid_service_names_leading_zeros_and_flag_usernames(
+    home, sandbox, hook, override
+):
+    result, events = hook(home, sandbox, config=SERVICE_PROXY | override)
+    assert result.returncode != 0
+    assert result.stderr
+    assert not any(e["command"] in {"su", "tailscale"} for e in events)
+
+
+@pytest.mark.parametrize("adapter", [("-r4", "-r5")], indirect=True)
+def test_r5_tailscale_service_rejects_untagged_node_before_start(home, sandbox, hook):
+    runtime(home)
+    state(home)
+    pre, events = hook(home, sandbox, config=SERVICE_PROXY | {"SELF_TAGS": ""})
+    assert pre.returncode != 0
+    assert "tagged" in pre.stderr.lower()
+    status_calls = [e for e in events if e["command"] == "tailscale" and e["args"][0] == "status"]
+    assert len(status_calls) == 1
+    assert not any(e["command"] == "tailscale" and e["args"][0] == "serve" for e in events)
+
+
+@pytest.mark.parametrize("adapter", [("-r4", "-r5")], indirect=True)
+def test_r5_node_level_tailscale_allows_untagged_node_and_zero_padded_retries(home, sandbox, hook):
+    runtime(home)
+    state(home)
+    config = PROXY | {"SELF_TAGS": "", "t3code_proxy_retries": "01"}
+    pre, _ = hook(home, sandbox, config=config)
+    assert pre.returncode == 0, pre.stderr
+    stop, events = hook(home, sandbox, "stop_post", config)
+    assert stop.returncode == 0, stop.stderr
+    assert any(
+        e["command"] == "tailscale" and e["args"] == ["serve", "--https=9443", "off"]
+        for e in events
+    )
+
+
+@pytest.mark.parametrize("adapter", [("-r4", "-r5")], indirect=True)
+def test_r5_allows_supervisor_overrides_and_requires_localmount(home, sandbox, hook):
+    runtime(home)
+    state(home)
+    dep, _ = hook(home, sandbox, "depend")
+    assert dep.returncode == 0
+    assert "need localmount" in dep.stdout.splitlines()
+    assert "need net" in dep.stdout.splitlines()
+
+    default_pre, _ = hook(home, sandbox)
+    assert default_pre.returncode == 0, default_pre.stderr
+    assert "respawn_delay=5\n" in default_pre.stdout
+    assert "respawn_max=5\n" in default_pre.stdout
+    assert "respawn_period=300\n" in default_pre.stdout
+    assert "retry=TERM/30/KILL/5\n" in default_pre.stdout
+
+    custom = {
+        "respawn_delay": "10",
+        "respawn_max": "3",
+        "respawn_period": "120",
+        "retry": "TERM/15/KILL/5",
+    }
+    custom_pre, _ = hook(home, sandbox, config=custom)
+    assert custom_pre.returncode == 0, custom_pre.stderr
+    assert "respawn_delay=10\n" in custom_pre.stdout
+    assert "respawn_max=3\n" in custom_pre.stdout
+    assert "respawn_period=120\n" in custom_pre.stdout
+    assert "retry=TERM/15/KILL/5\n" in custom_pre.stdout
