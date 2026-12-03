@@ -48,7 +48,8 @@ depend() {
 
 # Verify /run/rex-login-server.pid refers to the legacy pre-1.0 login server
 # (not a reused PID or a per-account Rex server). Allows the pre-upgrade
-# /usr/bin/rex binary to have been replaced on disk (" (deleted)").
+# /usr/bin/rex binary to have been replaced on disk (" (deleted)") and skips
+# global Rex flags before the "login-server" subcommand.
 legacy_pid_matches() {
 	[ -r /run/rex-login-server.pid ] || return 1
 	legacy_pid=$(cat /run/rex-login-server.pid 2>/dev/null)
@@ -63,9 +64,15 @@ legacy_pid_matches() {
 	esac
 	legacy_uid=$(awk '/^Uid:/ { print $2; exit }' "/proc/${legacy_pid}/status" 2>/dev/null)
 	[ "${legacy_uid}" = "0" ] || return 1
-	legacy_args=$(tr '\0' '\n' < "/proc/${legacy_pid}/cmdline" 2>/dev/null)
-	[ "$(printf '%s\n' "${legacy_args}" | sed -n '1p')" = "${command}" ] || return 1
-	[ "$(printf '%s\n' "${legacy_args}" | sed -n '2p')" = "login-server" ]
+	legacy_subcmd=$(tr '\0' '\n' < "/proc/${legacy_pid}/cmdline" 2>/dev/null | awk '
+		NR == 1 { next }
+		skip { skip = 0; next }
+		$0 == "-S" || $0 == "--server" || $0 == "-C" || $0 == "--client" || $0 == "--timeout" || $0 == "--color" { skip = 1; next }
+		$0 == "--" { next }
+		/^-/ { next }
+		{ print; exit }
+	')
+	[ "${legacy_subcmd}" = "login-server" ]
 }
 
 start_pre() {
@@ -89,6 +96,10 @@ start_pre() {
 			eerror "A legacy rex-login-server process from /run/rex-login-server.pid is still running; stop it first"
 			return 1
 		fi
+		if [ ! -d "/proc/$$" ]; then
+			eerror "Cannot verify legacy /run/rex-login-server.pid without /proc; stop it manually first"
+			return 1
+		fi
 		rm -f /run/rex-login-server.pid
 	fi
 
@@ -108,6 +119,10 @@ stop() {
 			[ "${rc}" -eq 0 ] && rm -f /run/rex-login-server.pid
 			eend "${rc}"
 			return "${rc}"
+		fi
+		if [ ! -d "/proc/$$" ]; then
+			eerror "Cannot verify legacy /run/rex-login-server.pid without /proc; stop it manually"
+			return 1
 		fi
 		rm -f /run/rex-login-server.pid
 		return 0

@@ -42,7 +42,8 @@ depend() {
 
 # Verify /run/rex.pid refers to the legacy pre-1.0 shared server running as
 # the rex account (not a reused PID). Allows the pre-upgrade /usr/bin/rex
-# binary to have been replaced on disk (" (deleted)").
+# binary to have been replaced on disk (" (deleted)") and skips global Rex
+# flags before the "server" subcommand.
 legacy_pid_matches() {
 	[ -r /run/rex.pid ] || return 1
 	legacy_pid=$(cat /run/rex.pid 2>/dev/null)
@@ -58,9 +59,15 @@ legacy_pid_matches() {
 	rex_uid=$(id -u rex 2>/dev/null) || return 1
 	legacy_uid=$(awk '/^Uid:/ { print $2; exit }' "/proc/${legacy_pid}/status" 2>/dev/null)
 	[ "${legacy_uid}" = "${rex_uid}" ] || return 1
-	legacy_args=$(tr '\0' '\n' < "/proc/${legacy_pid}/cmdline" 2>/dev/null)
-	[ "$(printf '%s\n' "${legacy_args}" | sed -n '1p')" = "${command}" ] || return 1
-	[ "$(printf '%s\n' "${legacy_args}" | sed -n '2p')" = "server" ]
+	legacy_subcmd=$(tr '\0' '\n' < "/proc/${legacy_pid}/cmdline" 2>/dev/null | awk '
+		NR == 1 { next }
+		skip { skip = 0; next }
+		$0 == "-S" || $0 == "--server" || $0 == "-C" || $0 == "--client" || $0 == "--timeout" || $0 == "--color" { skip = 1; next }
+		$0 == "--" { next }
+		/^-/ { next }
+		{ print; exit }
+	')
+	[ "${legacy_subcmd}" = "server" ]
 }
 
 start_pre() {
@@ -87,6 +94,10 @@ start_pre() {
 			eerror "A legacy rex process from /run/rex.pid is still running; stop it first"
 			return 1
 		fi
+		if [ ! -d "/proc/$$" ]; then
+			eerror "Cannot verify legacy /run/rex.pid without /proc; stop it manually first"
+			return 1
+		fi
 		rm -f /run/rex.pid
 	fi
 
@@ -108,6 +119,10 @@ stop() {
 			[ "${rc}" -eq 0 ] && rm -f /run/rex.pid
 			eend "${rc}"
 			return "${rc}"
+		fi
+		if [ ! -d "/proc/$$" ]; then
+			eerror "Cannot verify legacy /run/rex.pid without /proc; stop it manually"
+			return 1
 		fi
 		rm -f /run/rex.pid
 		return 0
