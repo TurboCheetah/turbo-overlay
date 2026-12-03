@@ -40,6 +40,29 @@ depend() {
 	after rex-login-server
 }
 
+# Verify /run/rex.pid refers to the legacy pre-1.0 shared server running as
+# the rex account (not a reused PID). Allows the pre-upgrade /usr/bin/rex
+# binary to have been replaced on disk (" (deleted)").
+legacy_pid_matches() {
+	[ -r /run/rex.pid ] || return 1
+	legacy_pid=$(cat /run/rex.pid 2>/dev/null)
+	case "${legacy_pid}" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ -r "/proc/${legacy_pid}/cmdline" ] || return 1
+	legacy_exe=$(readlink "/proc/${legacy_pid}/exe" 2>/dev/null) || return 1
+	case "${legacy_exe}" in
+		"${command}"|"${command} (deleted)") ;;
+		*) return 1 ;;
+	esac
+	rex_uid=$(id -u rex 2>/dev/null) || return 1
+	legacy_uid=$(awk '/^Uid:/ { print $2; exit }' "/proc/${legacy_pid}/status" 2>/dev/null)
+	[ "${legacy_uid}" = "${rex_uid}" ] || return 1
+	legacy_args=$(tr '\0' '\n' < "/proc/${legacy_pid}/cmdline" 2>/dev/null)
+	[ "$(printf '%s\n' "${legacy_args}" | sed -n '1p')" = "${command}" ] || return 1
+	[ "$(printf '%s\n' "${legacy_args}" | sed -n '2p')" = "server" ]
+}
+
 start_pre() {
 	# The shared server and the login server both use /run/rex, with
 	# different ownership. Only one of them may run.
@@ -60,7 +83,7 @@ start_pre() {
 
 	# Guard against a leftover pidfile from pre-1.0 start-stop-daemon installs.
 	if [ -f /run/rex.pid ]; then
-		if start-stop-daemon --stop --test --quiet --exec "${command}" --pidfile /run/rex.pid 2>/dev/null; then
+		if legacy_pid_matches; then
 			eerror "A legacy rex process from /run/rex.pid is still running; stop it first"
 			return 1
 		fi
@@ -78,9 +101,9 @@ stop() {
 	# Handle stopping/restarting a running pre-1.0 start-stop-daemon instance
 	# after Portage replaces an unmodified init script in place.
 	if [ -f /run/rex.pid ]; then
-		if start-stop-daemon --stop --test --quiet --exec "${command}" --pidfile /run/rex.pid 2>/dev/null; then
+		if legacy_pid_matches; then
 			ebegin "Stopping legacy ${name:-${RC_SVCNAME}}"
-			start-stop-daemon --stop --exec "${command}" --pidfile /run/rex.pid --retry "${retry}"
+			start-stop-daemon --stop --pidfile /run/rex.pid --retry "${retry}"
 			rc=$?
 			[ "${rc}" -eq 0 ] && rm -f /run/rex.pid
 			eend "${rc}"

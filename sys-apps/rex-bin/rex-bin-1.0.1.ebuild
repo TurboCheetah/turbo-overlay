@@ -217,9 +217,10 @@ pkg_postinst() {
 	then
 		ewarn "USE=-pam, and ${EROOT}/etc/conf.d/rex-login-server does not set"
 		ewarn "--pam=false in command_args. The stock /etc/init.d/rex-login-server"
-		ewarn "appends --pam=false automatically, but add --pam=false to"
-		ewarn "command_args (or merge with dispatch-conf/etc-update) if you keep"
-		ewarn "a customized init script."
+		ewarn "appends --pam=false when no --pam option is present, but if"
+		ewarn "command_args explicitly sets --pam or --pam=true (or if you keep"
+		ewarn "a customized init script), update command_args to --pam=false (or"
+		ewarn "merge with dispatch-conf/etc-update) before starting rex-login-server."
 	fi
 }
 
