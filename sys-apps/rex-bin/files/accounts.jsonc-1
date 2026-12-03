@@ -26,9 +26,12 @@
 //   },
 //   "defaults": { "tailscale:alice@example.com": "alice" },
 //
-// Reload after editing (without dropping connections):
+// Reload after editing (keeps still-authorized sessions running; closes
+// revoked connections):
 //   rc-service rex-login-server reload          (OpenRC)
-//   systemctl reload rex-login-server.service   (systemd)
+//   systemctl reload rex-login-server.service   (systemd, when running; in
+//     socket-activated mode before the first connection, the new file is read
+//     automatically when the service starts)
 {
   "version": 1,
   "accounts": {},

@@ -63,5 +63,6 @@ Keep the previous versions per the retention policy in `AGENTS.md`. Commit as
 ## Snapshot channel
 
 The snapshot version string (`1.0.2-snapshot.<n>`) does not follow the preview
-scheme. It needs `MY_CHANNEL="snapshot"`, `MY_PV` set to the exact version
-`rex version` prints, and `MY_COMMIT` set.
+scheme. It needs `MY_CHANNEL="snapshot"`, `MY_PV` set to the version token after
+`rex ` on the first line of `rex version` (matching the JSON `version` field,
+e.g. `1.0.2-snapshot.2940`), and `MY_COMMIT` set.

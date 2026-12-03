@@ -161,7 +161,7 @@ src_install() {
 	newins "${FILESDIR}/accounts.jsonc-1" accounts.jsonc
 
 	if use pam; then
-		newpamd "${FILESDIR}/rex-login-server.pam" rex-login-server
+		newpamd "${FILESDIR}/rex-login-server.pam-1" rex-login-server
 	else
 		# No libpam to load: the login server does its own shadow checks.
 		# Patch the OpenRC conf.d/init.d fallback and the systemd unit.
@@ -217,7 +217,8 @@ pkg_prerm() {
 		[[ -S ${EROOT}/run/rex/server.sock || -S ${EROOT}/run/rex/login-server.sock ]]
 	then
 		ewarn "A Rex server is still running. Stop it before the service"
-		ewarn "definitions disappear (rc-service rex[-login-server] stop or"
-		ewarn "systemctl stop rex[-login-server])."
+		ewarn "definitions disappear: run \"rc-service rex stop\" or"
+		ewarn "\"rc-service rex-login-server stop\" (or on systemd,"
+		ewarn "\"systemctl stop rex.service\" / \"systemctl stop rex-login-server.service\")."
 	fi
 }

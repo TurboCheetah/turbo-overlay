@@ -6,6 +6,8 @@ AssertPathExists=!/run/rex/accounts
 Before=rex-login-server.service
 
 [Socket]
+# Rex natively adopts the systemd-passed socket fd (LISTEN_FDS) whose path
+# matches --listen in rex.service.
 ListenStream=/run/rex/server.sock
 SocketUser=rex
 SocketGroup=rex

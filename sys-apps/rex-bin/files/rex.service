@@ -15,6 +15,7 @@ Environment=XDG_RUNTIME_DIR=/run/rex
 Environment=REX_RUNTIME_DIR=/run/rex
 Environment=GODEBUG=
 ExecStart=/usr/bin/rex server run --listen /run/rex/server.sock --state-dir /var/lib/rex --socket-mode 0660 --log-format text
+ExecReload=/usr/bin/rex -S /run/rex/server.sock --autostart=false config reload
 StandardOutput=journal
 StandardError=journal
 Restart=on-failure
