@@ -1,6 +1,6 @@
 # t3code-openrc design notes
 
-Maintainer notes, not installed. User-facing steps are in `files/README.gentoo-r4`.
+Maintainer notes, not installed. User-facing steps are in `files/README.gentoo-r5`.
 Carried over from the guide this package used to install; not re-audited against the scripts.
 
 - Adapter version `1` is independent of upstream T3 versions. No runtime files
@@ -25,9 +25,15 @@ Carried over from the guide this package used to install; not re-audited against
 - Fixed settings: bind `127.0.0.1`, mode `web`, browser opening off,
   working-directory project bootstrap off, T3's internal Tailscale Serve off.
   The same options are exported to preflight and launch.
-- Tailscale: OpenRC is the sole owner of the Serve mapping. `start_post` waits
-  for the loopback environment descriptor before creating the HTTPS mapping and
-  reading it back; `stop_post` removes only the configured port. Readiness
-  retries (`t3code_proxy_retries`, 1 to 60) use one-second gaps and bounded
-  command timeouts, and failures return a nonzero hook result.
+- Tailscale: when `t3code_tailscale="true"`, OpenRC is the sole owner of the
+  Serve mapping. It supports either a dedicated Tailscale Service
+  (`t3code_tailscale_service="svc:<name>"`, defaulting to HTTPS port 443 to
+  avoid collisions with node-level ports) or an explicit node-level HTTPS port
+  (`t3code_tailscale_https_port`). `start_post` waits for the loopback
+  environment descriptor before creating the HTTPS mapping and reading it back
+  (under `.Services[$service]` or top-level `.TCP`/`.Web`); `stop_post` removes
+  only the configured port. Leaving `t3code_tailscale="false"` allows managing a
+  persistent Tailscale Service externally. Readiness retries
+  (`t3code_proxy_retries`, 1 to 60) use one-second gaps and bounded command
+  timeouts, and failures return a nonzero hook result.
 - Package tests do not start a live service or exercise an upstream update.
