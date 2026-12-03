@@ -230,6 +230,7 @@ pkg_prerm() {
 		ewarn "A Rex server is still running. Stop it before the service"
 		ewarn "definitions disappear: run \"rc-service rex stop\" or"
 		ewarn "\"rc-service rex-login-server stop\" (or on systemd,"
-		ewarn "\"systemctl stop rex.service\" / \"systemctl stop rex-login-server.service\")."
+		ewarn "\"systemctl stop rex.socket rex.service\" or"
+		ewarn "\"systemctl stop rex-login-server.socket rex-login-server.service\")."
 	fi
 }
