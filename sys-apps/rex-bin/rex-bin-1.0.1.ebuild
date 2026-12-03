@@ -34,7 +34,10 @@ RESTRICT="bindist mirror strip"
 QA_PREBUILT="usr/bin/rex"
 
 # libpam is dlopen()ed by the login server, so it is not a NEEDED entry.
+# app-admin/rex ((R)?ex) installs /usr/bin/rex and bash/zsh completions at
+# the same paths.
 RDEPEND="
+	!app-admin/rex
 	acct-group/rex
 	acct-user/rex
 	pam? ( sys-libs/pam )
@@ -164,7 +167,11 @@ src_install() {
 		newpamd "${FILESDIR}/rex-login-server.pam-1" rex-login-server
 	else
 		# No libpam to load: the login server does its own shadow checks.
-		# Patch the OpenRC conf.d/init.d fallback and the systemd unit.
+		# Patch the OpenRC init script's build-time flag (so retained conf.d
+		# files also receive --pam=false), the shipped conf.d default, and
+		# the systemd unit.
+		sed -i -e 's/^rex_pam="yes"$/rex_pam="no"/' \
+			"${ED}/etc/init.d/rex-login-server" || die
 		sed -i -e '/^[[:space:]]*#/!s/--pam-service rex-login-server/& --pam=false/' \
 			"${ED}/etc/conf.d/rex-login-server" \
 			"${ED}/etc/init.d/rex-login-server" \
@@ -188,9 +195,12 @@ pkg_postinst() {
 		if ver_test "${v}" -lt 1.0; then
 			ewarn "Upgrading from ${PN}-${v}:"
 			ewarn "The OpenRC init scripts switched from start-stop-daemon to"
-			ewarn "supervise-daemon. Stop any running rex or rex-login-server"
-			ewarn "service before merging the updated /etc/init.d/rex* scripts"
-			ewarn "with dispatch-conf/etc-update, then start the service again."
+			ewarn "supervise-daemon. Merge any pending /etc/init.d/rex* updates"
+			ewarn "with dispatch-conf/etc-update, then restart the running service"
+			ewarn "when ready (\"rc-service rex-login-server restart\" keeps existing"
+			ewarn "per-account servers running; \"rc-service rex restart\" ends"
+			ewarn "sessions on the shared server). Legacy pre-1.0 daemons remain"
+			ewarn "reloadable and stoppable until restarted."
 			if use pam; then
 				ewarn "Also merge /etc/pam.d/rex-login-server to switch auth/password"
 				ewarn "from pam_permit.so to pam_deny.so (matching upstream)."
@@ -201,14 +211,15 @@ pkg_postinst() {
 
 	# /etc/conf.d is config-protected, so an existing file keeps the
 	# command line it was installed with and the sed in src_install only
-	# reaches new installs.
+	# reaches new installs. Ignore comments when checking for --pam=false.
 	if ! use pam && [[ -f ${EROOT}/etc/conf.d/rex-login-server ]] &&
-		! grep -q -e '--pam=false' "${EROOT}/etc/conf.d/rex-login-server"
+		! grep -Eq '^[^#]*--pam=false([[:space:]"'"'"']|$)' "${EROOT}/etc/conf.d/rex-login-server"
 	then
-		ewarn "USE=-pam, but ${EROOT}/etc/conf.d/rex-login-server does not pass"
-		ewarn "--pam=false, so the login server would still ask for PAM."
-		ewarn "Add --pam=false to its command_args (or merge the new file with"
-		ewarn "dispatch-conf/etc-update) before starting rex-login-server."
+		ewarn "USE=-pam, and ${EROOT}/etc/conf.d/rex-login-server does not set"
+		ewarn "--pam=false in command_args. The stock /etc/init.d/rex-login-server"
+		ewarn "appends --pam=false automatically, but add --pam=false to"
+		ewarn "command_args (or merge with dispatch-conf/etc-update) if you keep"
+		ewarn "a customized init script."
 	fi
 }
 

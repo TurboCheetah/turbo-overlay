@@ -12,10 +12,19 @@ description_reload="Reload /etc/rex/accounts.jsonc (SIGHUP, keeps sessions)"
 supervisor="supervise-daemon"
 respawn_delay="5"
 
+# Set to "no" by the ebuild when built with USE="-pam".
+rex_pam="yes"
+
 command="/usr/bin/rex"
 # /etc/conf.d/rex-login-server is sourced before this file and normally sets
 # command_args. The fallback keeps the service usable without it.
 command_args="${command_args:-login-server --listen unix:///run/rex/login-server.sock --accounts /etc/rex/accounts.jsonc --runtime-root /run/rex --log-format text --pam-service rex-login-server}"
+if [ "${rex_pam}" = "no" ]; then
+	case " ${command_args} " in
+		*" --pam="*|*" --pam "*) ;;
+		*) command_args="${command_args} --pam=false" ;;
+	esac
+fi
 # Runs as root: it has to start a server as each account that logs in.
 # Clear GODEBUG so removed Go runtime flags in the host environment cannot
 # prevent Rex from starting.
@@ -52,13 +61,44 @@ start_pre() {
 			;;
 	esac
 
+	# Guard against a leftover pidfile from pre-1.0 start-stop-daemon installs.
+	if [ -f /run/rex-login-server.pid ]; then
+		if start-stop-daemon --stop --test --quiet --exec "${command}" --pidfile /run/rex-login-server.pid 2>/dev/null; then
+			eerror "A legacy rex-login-server process from /run/rex-login-server.pid is still running; stop it first"
+			return 1
+		fi
+		rm -f /run/rex-login-server.pid
+	fi
+
 	# Root-owned: --runtime-root holds the root-only login socket and the
 	# per-account runtime directories, which the login server creates itself.
 	checkpath --directory --owner root:root --mode 0755 /run/rex || return 1
 }
 
+stop() {
+	# Handle stopping/restarting a running pre-1.0 start-stop-daemon instance
+	# after Portage replaces an unmodified init script in place.
+	if [ -f /run/rex-login-server.pid ]; then
+		if start-stop-daemon --stop --test --quiet --exec "${command}" --pidfile /run/rex-login-server.pid 2>/dev/null; then
+			ebegin "Stopping legacy ${name:-${RC_SVCNAME}}"
+			start-stop-daemon --stop --exec "${command}" --pidfile /run/rex-login-server.pid --retry "${retry}"
+			rc=$?
+			[ "${rc}" -eq 0 ] && rm -f /run/rex-login-server.pid
+			eend "${rc}"
+			return "${rc}"
+		fi
+		rm -f /run/rex-login-server.pid
+		return 0
+	fi
+	default_stop
+}
+
 reload() {
 	ebegin "Reloading ${RC_SVCNAME} (accounts file)"
-	supervise-daemon "${RC_SVCNAME}" --signal HUP
+	if [ -f /run/rex-login-server.pid ]; then
+		start-stop-daemon --signal HUP --exec "${command}" --pidfile /run/rex-login-server.pid
+	else
+		supervise-daemon "${RC_SVCNAME}" --signal HUP
+	fi
 	eend $?
 }

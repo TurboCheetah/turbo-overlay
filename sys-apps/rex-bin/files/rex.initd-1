@@ -58,11 +58,38 @@ start_pre() {
 		return 1
 	fi
 
+	# Guard against a leftover pidfile from pre-1.0 start-stop-daemon installs.
+	if [ -f /run/rex.pid ]; then
+		if start-stop-daemon --stop --test --quiet --exec "${command}" --pidfile /run/rex.pid 2>/dev/null; then
+			eerror "A legacy rex process from /run/rex.pid is still running; stop it first"
+			return 1
+		fi
+		rm -f /run/rex.pid
+	fi
+
 	# Directory holding the socket: only the rex group may enter it, which
 	# is what keeps everybody else away from the (0660) socket.
 	checkpath --directory --owner rex:rex --mode 0750 /run/rex || return 1
 	checkpath --directory --owner rex:rex --mode 0700 /var/lib/rex || return 1
 	checkpath --directory --owner rex:rex --mode 0750 /var/log/rex || return 1
+}
+
+stop() {
+	# Handle stopping/restarting a running pre-1.0 start-stop-daemon instance
+	# after Portage replaces an unmodified init script in place.
+	if [ -f /run/rex.pid ]; then
+		if start-stop-daemon --stop --test --quiet --exec "${command}" --pidfile /run/rex.pid 2>/dev/null; then
+			ebegin "Stopping legacy ${name:-${RC_SVCNAME}}"
+			start-stop-daemon --stop --exec "${command}" --pidfile /run/rex.pid --retry "${retry}"
+			rc=$?
+			[ "${rc}" -eq 0 ] && rm -f /run/rex.pid
+			eend "${rc}"
+			return "${rc}"
+		fi
+		rm -f /run/rex.pid
+		return 0
+	fi
+	default_stop
 }
 
 reload() {
