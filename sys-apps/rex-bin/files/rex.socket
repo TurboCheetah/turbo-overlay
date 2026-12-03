@@ -1,0 +1,22 @@
+[Unit]
+Description=Rex Server Socket
+Documentation=https://www.superlogical.com/rex
+Conflicts=rex-login-server.service rex-login-server.socket
+AssertPathExists=!/run/rex/accounts
+Before=rex-login-server.service
+
+[Socket]
+ListenStream=/run/rex/server.sock
+SocketUser=rex
+SocketGroup=rex
+SocketMode=0660
+RuntimeDirectory=rex
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+User=rex
+Group=rex
+ExecStartPre=/bin/true
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

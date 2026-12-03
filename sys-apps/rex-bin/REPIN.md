@@ -4,27 +4,28 @@ Maintainer notes. This file is not installed.
 
 `rex-bin` is a closed-source prebuilt pinned to one upstream release commit, so
 it is excluded from update automation (`metadata/update-exclusions.json`) and
-re-pinned by hand. Upstream publishes the `preview` and `snapshot` channels
-only; `stable` returns 404.
+re-pinned by hand. Upstream publishes the `stable`, `preview`, and `snapshot`
+channels; `rex-bin` tracks `stable` by default.
 
 ## Bump
 
-1. Read the latest preview release:
+1. Read the latest stable release:
 
    ```sh
-   curl -fsS https://blob.superlogical.com/api/releases/rex/preview | python3 -m json.tool | head -8
+   curl -fsS https://blob.superlogical.com/api/releases/rex/stable | python3 -m json.tool | head -8
    ```
 
-   `version` is e.g. `0.1.0-preview.14` and `commit` is a 40-hex SHA. The
-   ebuild maps `PV` `0.1.0_pre14` to that version (`MY_PV="${PV/_pre/-preview.}"`).
+   `version` is e.g. `1.0.2` and `commit` is a 40-hex SHA. (For a `preview`
+   release such as `1.0.2-preview.1`, set `MY_CHANNEL="preview"` and use
+   `PV` `1.0.2_pre1`; `MY_PV="${PV/_pre/-preview.}"` handles both.)
 
 2. From the overlay root, copy `sys-apps/rex-bin/rex-bin-<old>.ebuild` to the
-   new `PV` and set `MY_COMMIT`. `MY_PV` and `SRC_URI` follow from `PV` and
-   `MY_COMMIT`.
+   new `PV` and set `MY_COMMIT` (and `MY_CHANNEL` if switching channels).
+   `MY_PV` and `SRC_URI` follow from `PV`, `MY_CHANNEL`, and `MY_COMMIT`.
 
 3. The four distfiles are the `artifacts[]` entries named
    `rex-linux-{amd64,arm64}{,-musl}.tar.gz`, fetched from
-   `https://blob.superlogical.com/download/rex/preview/<commit>/<filename>`.
+   `https://blob.superlogical.com/download/rex/<channel>/<commit>/<filename>`.
    Ignore the `.zip`, darwin, windows and freebsd entries.
 
 4. Generate the Manifest, which fetches all four:
@@ -53,16 +54,14 @@ Regenerating the cache before the Manifest fails on the stale ebuild hash.
 ## Safety net and retention
 
 A native build runs `rex version` and dies unless it reports the pinned version
-and commit. A cross-compile cannot run the binary, so it skips that check and
-the terminfo entry.
+and commit. A cross-compile cannot run the binary, so it skips that check, the
+terminfo entry, and shell completions.
 
 Keep the previous versions per the retention policy in `AGENTS.md`. Commit as
-`sys-apps/rex-bin: add 0.1.0_pre14`.
+`sys-apps/rex-bin: add 1.0.2`.
 
 ## Snapshot channel
 
-The snapshot version string (`0.0.<n>-g<hash>`) does not follow the preview
-scheme and sorts below any `0.1.0_pre*`. It needs its own ebuild with the
-channel in `MY_URI`, `MY_PV` set to the version `rex version` prints (the
-preview-derived `MY_PV` makes a native build reject the snapshot binary) and
-`MY_COMMIT` set.
+The snapshot version string (`1.0.2-snapshot.<n>`) does not follow the preview
+scheme. It needs `MY_CHANNEL="snapshot"`, `MY_PV` set to the exact version
+`rex version` prints, and `MY_COMMIT` set.

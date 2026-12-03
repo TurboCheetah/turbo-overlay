@@ -1,0 +1,72 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh disable=SC2034
+# Copyright 2026 Gentoo Authors
+# Distributed under the terms of the GNU General Public License v2
+
+name="Rex Server"
+description="Rex terminal multiplexer: shared server, run as the rex account"
+
+extra_started_commands="reload"
+description_reload="Reload the Rex configuration file (init.lua)"
+
+supervisor="supervise-daemon"
+respawn_delay="5"
+
+command="/usr/bin/rex"
+# /etc/conf.d/rex is sourced before this file and normally sets command_args.
+# The fallback keeps the service usable if that file is removed.
+command_args="${command_args:-server run --listen /run/rex/server.sock --state-dir /var/lib/rex --socket-mode 0660 --log-format text --log-max-size 50MiB}"
+command_user="rex:rex"
+umask="${umask:-0007}"
+# Keep runtime files directly in /run/rex (so rex commands inside the server's
+# terminals find the socket) and clear GODEBUG so removed Go runtime flags in
+# the host environment cannot prevent Rex from starting.
+supervise_daemon_args="${supervise_daemon_args:--e XDG_RUNTIME_DIR=/run/rex -e REX_RUNTIME_DIR=/run/rex -e GODEBUG=}"
+
+# Set default log files only when no logger is configured; supervise-daemon
+# ignores output_logger/error_logger whenever output_log/error_log are set.
+[ -n "${output_logger}" ] || output_log="${output_log:-/var/log/rex/server.log}"
+[ -n "${error_logger}" ] || error_log="${error_log:-${output_log:-/var/log/rex/server.log}}"
+
+# Closing the server ends every session; give it time to save its state.
+retry="${retry:-TERM/30/KILL/5}"
+
+depend() {
+	need localmount
+	after net
+	use logger
+	# Not a conflict (OpenRC has none): ordering makes start_pre below see
+	# the login server's state even when both are started in parallel.
+	after rex-login-server
+}
+
+start_pre() {
+	# The shared server and the login server both use /run/rex, with
+	# different ownership. Only one of them may run.
+	if service_started rex-login-server; then
+		eerror "rex-login-server is running; stop it before starting rex"
+		return 1
+	fi
+
+	# Stopping the login server leaves the per-account servers it started
+	# running under /run/rex/accounts. Taking /run/rex over for the rex
+	# account while they run would make them unreachable.
+	if [ -e /run/rex/accounts ]; then
+		eerror "/run/rex/accounts exists; per-account servers started by"
+		eerror "rex-login-server may still be running. Stop them and clear"
+		eerror "/run/rex (or reboot) before starting rex."
+		return 1
+	fi
+
+	# Directory holding the socket: only the rex group may enter it, which
+	# is what keeps everybody else away from the (0660) socket.
+	checkpath --directory --owner rex:rex --mode 0750 /run/rex || return 1
+	checkpath --directory --owner rex:rex --mode 0700 /var/lib/rex || return 1
+	checkpath --directory --owner rex:rex --mode 0750 /var/log/rex || return 1
+}
+
+reload() {
+	ebegin "Reloading ${RC_SVCNAME} configuration"
+	"${command}" -S /run/rex/server.sock --autostart=false config reload >/dev/null
+	eend $?
+}
