@@ -1,0 +1,20 @@
+[Unit]
+Description=Rex Personal Server
+Documentation=https://www.superlogical.com/rex
+
+[Service]
+Type=notify
+NotifyAccess=main
+Environment=GODEBUG=
+ExecStart=/usr/bin/rex server run --log-format text
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+OOMPolicy=continue
+OOMScoreAdjust=0
+Delegate=yes
+DelegateSubgroup=server
+Environment=REX_CGROUP_DELEGATED=1
+
+[Install]
+WantedBy=default.target

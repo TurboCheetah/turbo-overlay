@@ -7,7 +7,7 @@ inherit acct-user
 
 DESCRIPTION="User for the Rex terminal multiplexer shared server"
 
-KEYWORDS="~amd64 ~arm64"
+KEYWORDS="amd64 arm64"
 
 # Dynamic IDs: nothing is reserved for this overlay in baselayout's
 # uid-gid.txt. Locked account with a nologin shell, like upstream's packages;
