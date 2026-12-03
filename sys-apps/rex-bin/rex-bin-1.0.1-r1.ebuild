@@ -91,9 +91,10 @@ stop those servers and clear /run/rex (or reboot) before switching back.
 On systemd, personal per-user units are also installed (enable with
 \"systemctl --user enable --now rex.service\" or \"rex.socket\").
 
-Terminfo (xterm-rex / rex), shell completions (bash/zsh/fish), /usr/bin/rex-open
-(used as BROWSER inside Rex terminals), and the system-wide SSH terminfo
-fallback (/etc/ssh/ssh_config.d/50-rex.conf) are installed automatically. Run
+/usr/bin/rex-open (used as BROWSER inside Rex terminals), the system-wide SSH
+terminfo fallback (/etc/ssh/ssh_config.d/50-rex.conf), and on native builds
+terminfo (xterm-rex / rex) and shell completions (bash/zsh/fish) are installed
+automatically (cross-compiled builds skip terminfo and completions). Run
 \"rex terminfo setup\" per account to enable TERM=xterm-rex and manage per-host
 SSH overrides.
 

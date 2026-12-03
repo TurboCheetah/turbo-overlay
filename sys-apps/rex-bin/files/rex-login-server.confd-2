@@ -37,7 +37,7 @@ command_args="login-server --listen unix:///run/rex/login-server.sock --accounts
 #rc_need="tailscale"
 #
 # Direct Tailnet listener (no tailscale serve rule needed; binds port 7297
-# exclusively on the host's tailnet addresses and fetches TLS certificates
-# through tailscaled's LocalAPI as root):
+# directly on the host's tailnet addresses as plain HTTP over Tailscale's
+# WireGuard tunnel, without TLS, and identifies callers via tailscaled):
 #command_args="${command_args} --extra-listen tailnet://:7297"
 #rc_need="tailscale"

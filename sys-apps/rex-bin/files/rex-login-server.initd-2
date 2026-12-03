@@ -7,11 +7,12 @@ name="Rex Login Server"
 description="Rex terminal multiplexer: login server, one Rex server per account"
 
 extra_started_commands="reload"
-description_reload="Reload /etc/rex/accounts.jsonc (SIGHUP, keeps sessions)"
+description_reload="Reload /etc/rex/accounts.jsonc (SIGHUP; keeps authorized sessions, closes revoked ones)"
 
 supervisor="supervise-daemon"
-# Keep respawn_period >= respawn_delay * respawn_max so supervise-daemon stops
-# a genuine crash loop instead of warning and respawning indefinitely.
+# Keep respawn_period strictly greater than the total retry-delay budget
+# across respawn_max attempts (including supervise-daemon's default 128ms
+# respawn-delay-step) so the counter cannot reset before respawn_max is hit.
 respawn_delay="${respawn_delay:-5}"
 respawn_max="${respawn_max:-5}"
 respawn_period="${respawn_period:-60}"

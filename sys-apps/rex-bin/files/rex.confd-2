@@ -40,6 +40,13 @@ command_args="server run --listen /run/rex/server.sock --state-dir /var/lib/rex 
 #
 #command_args="${command_args} --extra-listen tailnet-serve:///run/rex/serve.sock"
 #rc_need="tailscale"
+#
+# Direct Tailnet listener (no tailscale serve rule needed; binds port 7297
+# directly on the host's tailnet addresses as plain HTTP over Tailscale's
+# WireGuard tunnel, without TLS, and identifies callers via tailscaled):
+#command_args="${command_args} --extra-listen tailnet://:7297"
+#rc_need="tailscale"
+#
 # By default only the Tailscale user owning this machine is admitted. On a
 # TAGGED machine (no owner) the server refuses to start at all ("owner-only
 # admission admits nobody") unless you also admit identified callers, i.e.
