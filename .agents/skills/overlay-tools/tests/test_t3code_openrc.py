@@ -27,6 +27,11 @@ COMMITTED_UPDATE = {
 }
 
 
+@pytest.fixture(params=["", "-r4"], ids=["legacy-r3", "r4-r5"])
+def helper(request):
+    return FILES / f"t3code-openrc{request.param}"
+
+
 @pytest.fixture(
     params=[("", ""), ("-r4", "-r4"), ("-r4", "-r5")],
     ids=["legacy-r3", "r4", "r5"],
@@ -37,8 +42,8 @@ def adapter(request):
 
 
 @pytest.fixture
-def invoke(adapter):
-    return partial(invoke_helper, adapter[0])
+def invoke(helper):
+    return partial(invoke_helper, helper)
 
 
 @pytest.fixture
@@ -89,8 +94,8 @@ def state(home, value=None):
     return path
 
 
-def test_check_accepts_complete_runtime_without_writes_or_execution(home, adapter, invoke):
-    value = COMMITTED_UPDATE if adapter[0].name.endswith("-r4") else None
+def test_check_accepts_complete_runtime_without_writes_or_execution(home, helper, invoke):
+    value = COMMITTED_UPDATE if helper.name.endswith("-r4") else None
     version = value["activeVersion"] if value else VERSION
     runtime(home, version)
     state(home, value)
@@ -136,7 +141,7 @@ def test_check_rejects_damaged_runtime(home, damage, invoke):
     assert invoke(home, "check").returncode != 0
 
 
-@pytest.mark.parametrize("adapter", [("-r4", "-r4"), ("-r4", "-r5")], indirect=True)
+@pytest.mark.parametrize("helper", ["-r4"], indirect=True)
 @pytest.mark.parametrize("token", ["NaN", "Infinity", "01", "+1", ".1", "1."])
 def test_check_rejects_non_json_tokens_accepted_by_jq(home, token, invoke):
     runtime(home, UPDATED_VERSION)
@@ -156,7 +161,7 @@ def recording_runtime(home, version=VERSION):
     return directory
 
 
-def test_run_resolves_active_version_and_sets_safe_environment(home, adapter, invoke):
+def test_run_resolves_active_version_and_sets_safe_environment(home, helper, invoke):
     recording_runtime(home)
     path = state(home)
     extra = {
@@ -182,7 +187,7 @@ def test_run_resolves_active_version_and_sets_safe_environment(home, adapter, in
     assert "fixture output" in (home / "userdata/logs/openrc.log").read_text()
     updated = (
         COMMITTED_UPDATE
-        if adapter[0].name.endswith("-r4")
+        if helper.name.endswith("-r4")
         else {"protocol": 3, "activeVersion": "1.2.3+build.4"}
     )
     version = updated["activeVersion"]
@@ -528,12 +533,12 @@ def test_initialize_rejects_multiline_version_even_if_directory_exists(home, inv
     assert not (home / "runtime/service-state.json").exists()
 
 
-def test_initialize_race_has_one_private_complete_winner(home, adapter):
+def test_initialize_race_has_one_private_complete_winner(home, helper):
     runtime(home)
     env = dict(os.environ, T3CODE_HOME=str(home))
     processes = [
         subprocess.Popen(
-            ["/bin/sh", str(adapter[0]), "initialize", VERSION],
+            ["/bin/sh", str(helper), "initialize", VERSION],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -549,7 +554,7 @@ def test_initialize_race_has_one_private_complete_winner(home, adapter):
     assert not list(path.parent.glob(".openrc-state.*"))
 
 
-def test_user_paths_with_repeated_spaces_and_shell_characters_stay_literal(sandbox, invoke, hook):
+def test_user_paths_with_repeated_spaces_and_shell_characters_stay_literal(sandbox, adapter, hook):
     home = sandbox / "user  'quoted' $(touch OWNED); $HOME" / ".t3"
     home.mkdir(parents=True)
     recording_runtime(home)
@@ -558,7 +563,7 @@ def test_user_paths_with_repeated_spaces_and_shell_characters_stay_literal(sandb
     assert result.returncode == 0, result.stderr
     # Only a constant reaches OpenRC's root-side eval-based supervisor.
     assert "directory=/\n" in result.stdout
-    run = invoke(home, "run")
+    run = invoke_helper(adapter[0], home, "run")
     assert run.returncode == 0, run.stderr
     env = dict(line.split("=", 1) for line in (home / "environment").read_text().splitlines())
     assert env["HOME"] == str(home.parent)
@@ -591,7 +596,7 @@ def test_check_rejects_protocol_two(home, invoke):
     assert "protocol" in result.stderr.lower()
 
 
-def test_check_rejects_fifo_state_without_hanging(home, adapter):
+def test_check_rejects_fifo_state_without_hanging(home, helper):
     """A FIFO must be rejected instead of blocking OpenRC's preflight forever."""
     runtime(home)
     path = home / "runtime/service-state.json"
@@ -600,7 +605,7 @@ def test_check_rejects_fifo_state_without_hanging(home, adapter):
     env = dict(os.environ, T3CODE_HOME=str(home), HOME=str(home.parent))
     try:
         result = subprocess.run(
-            ["/bin/sh", str(adapter[0]), "check"],
+            ["/bin/sh", str(helper), "check"],
             env=env,
             capture_output=True,
             text=True,
@@ -615,7 +620,7 @@ def test_check_rejects_fifo_state_without_hanging(home, adapter):
     assert "initialize" not in result.stderr.lower()
 
 
-@pytest.mark.parametrize("adapter", [("-r4", "-r4"), ("-r4", "-r5")], indirect=True)
+@pytest.mark.parametrize("helper", ["-r4"], indirect=True)
 @pytest.mark.parametrize("dangling", [False, True], ids=["regular-target", "dangling"])
 def test_r4_check_rejects_final_state_symlink(home, sandbox, invoke, dangling):
     runtime(home)
@@ -645,7 +650,7 @@ def test_r4_preflight_passes_through_fresh_setup_hint(home, sandbox, hook):
     assert not (home / "runtime/service-state.json").exists()
 
 
-@pytest.mark.parametrize("adapter", [("-r4", "-r4"), ("-r4", "-r5")], indirect=True)
+@pytest.mark.parametrize("helper", ["-r4"], indirect=True)
 @pytest.mark.parametrize("case", ["malformed", "unsupported", "incomplete", "inaccessible"])
 def test_r4_check_omits_fresh_setup_hint_for_other_failures(home, invoke, case):
     directory = runtime(home)

@@ -58,9 +58,15 @@ pkg_postinst() {
 }
 
 pkg_prerm() {
-	if [[ -z ${REPLACED_BY_VERSION} ]] && [[ -f ${EROOT}/run/t3code.pid ]]; then
-		ewarn "A t3code OpenRC service appears to be running (${EROOT}/run/t3code.pid)."
+	[[ -z ${REPLACED_BY_VERSION} ]] || return 0
+
+	local pidfile svc
+	for pidfile in "${EROOT}/run/t3code.pid" "${EROOT}"/run/t3code.*.pid; do
+		[[ -f ${pidfile} ]] || continue
+		svc=${pidfile##*/}
+		svc=${svc%.pid}
+		ewarn "A t3code OpenRC service appears to be running (${pidfile})."
 		ewarn "Stop it before removing the service script so any Tailscale Serve"
-		ewarn "mapping is cleaned up: rc-service t3code stop"
-	fi
+		ewarn "mapping is cleaned up: rc-service ${svc} stop"
+	done
 }

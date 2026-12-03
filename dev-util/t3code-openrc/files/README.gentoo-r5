@@ -31,8 +31,9 @@ Keep the existing settings and continue at step 3.
      curl --fail --location --output ./t3-install.sh https://t3.codes/install.sh
      less ./t3-install.sh
      t3_home="$HOME/.t3"
+     # Installs the upstream default (stable) channel; pass
+     # T3CODE_CHANNEL=nightly for nightly builds.
      T3CODE_HOME="$t3_home" sh ./t3-install.sh
-     # Optional: pass T3CODE_CHANNEL=nightly for nightly builds.
      "$HOME/.local/bin/t3" --version
 
 2. For a fresh setup with no service state, initialize it with the exact
