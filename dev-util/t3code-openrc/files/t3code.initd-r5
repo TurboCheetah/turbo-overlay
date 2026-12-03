@@ -70,7 +70,7 @@ proxy_configuration() {
 	}
 	t3code_proxy_retries=${t3code_proxy_retries:-10}
 	case ${t3code_proxy_retries} in
-		''|0*|*[!0-9]*) eerror 'Invalid proxy retry count'; return 1 ;;
+		''|*[!0-9]*) eerror 'Invalid proxy retry count'; return 1 ;;
 	esac
 	[ "${t3code_proxy_retries}" -ge 1 ] && [ "${t3code_proxy_retries}" -le 60 ] || {
 		eerror 'Proxy retries must be between 1 and 60'; return 1
@@ -145,6 +145,15 @@ tailscale_ready() {
 		printf '%s' "${status_json}" | jq -e '.BackendState == "Running"' >/dev/null 2>&1
 }
 
+tailscale_service_ready() {
+	printf '%s' "${status_json}" | jq -e \
+		'(.Self.Tags // []) | type == "array" and length > 0' \
+		>/dev/null 2>&1 || {
+		eerror 't3code_tailscale_service requires a tagged Tailscale node (Self.Tags is empty)'
+		return 1
+	}
+}
+
 server_ready() {
 	descriptor=$(curl --fail --silent --show-error --max-time 2 --noproxy '*' \
 		"${t3code_tailscale_target}/.well-known/t3/environment") &&
@@ -159,7 +168,12 @@ start_pre() {
 		eerror 'Unprivileged runtime check failed (see helper error above)'
 		return 1
 	}
-	[ "${t3code_tailscale:-false}" != true ] || wait_for tailscale_ready
+	if [ "${t3code_tailscale:-false}" = true ]; then
+		wait_for tailscale_ready || return 1
+		if [ -n "${t3code_tailscale_service:-}" ]; then
+			tailscale_service_ready || return 1
+		fi
+	fi
 }
 
 start_post() {
@@ -219,7 +233,8 @@ stop_post() {
 		if [ -n "${t3code_tailscale_service:-}" ]; then
 			timeout 10 tailscale serve \
 				"--service=${t3code_tailscale_service}" \
-				"--https=${tailscale_https_port}" off || {
+				"--https=${tailscale_https_port}" \
+				--set-path=/ off || {
 				eerror 'Tailscale Serve cleanup failed'; return 1
 			}
 		else

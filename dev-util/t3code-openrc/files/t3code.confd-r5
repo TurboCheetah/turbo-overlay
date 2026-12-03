@@ -27,22 +27,27 @@ t3code_helper_path="/usr/local/bin:/usr/bin:/bin"
 # Two lifecycle options:
 #
 # 1. OpenRC-managed mapping (t3code_tailscale="true"): OpenRC creates the
-#    mapping after start and removes only the configured port on stop.
+#    mapping after start and removes only its configured handler on stop.
 #    - Recommended on hosts with multiple services: dedicate a Tailscale Service
 #      (e.g. t3code_tailscale_service="svc:t3code", pre-created/approved in
 #      Tailscale Admin) so it serves on its own virtual IP and :443 without
 #      colliding with node-level "tailscale serve --https=<port>" mappings.
+#      Tailscale Services require this host to be a tagged node (for example
+#      via "tailscale up --advertise-tags=tag:..." with matching tailnet ACLs);
+#      start_pre checks Self.Tags before launching the supervisor.
 #      When t3code_tailscale_service is set, t3code_tailscale_https_port
 #      defaults to "443" if left empty.
 #    - Node-level port fallback: leave t3code_tailscale_service="" and set an
-#      explicit, otherwise unused t3code_tailscale_https_port. Check
-#      "tailscale serve status" first; node-level ports are last-write-wins.
+#      explicit, otherwise unused t3code_tailscale_https_port. Works on both
+#      tagged and untagged nodes. Check "tailscale serve status" first;
+#      node-level ports are last-write-wins.
 #    - In both modes, set t3code_tailscale_target explicitly to match
 #      http://127.0.0.1:<t3code_port>. No implied proxy target.
 #
 # 2. Externally managed mapping (t3code_tailscale="false", default): leave
 #    OpenRC out of Tailscale Serve and configure a persistent mapping once
-#    outside OpenRC (tailscaled persists it across restarts and reboots), e.g.:
+#    outside OpenRC (tailscaled persists it across restarts and reboots;
+#    dedicated Services still require a tagged host), e.g.:
 #      tailscale serve --bg --service=svc:t3code --https=443 http://127.0.0.1:3773
 #    Add rc_need="tailscale" (or rc_after="tailscale") below if you still want
 #    OpenRC startup ordering.

@@ -288,7 +288,12 @@ def invoke_hook(adapter, home, sandbox, action="start_pre", config=None, su_stat
         "    sys.exit(subprocess.call(['/bin/sh', os.environ['TEST_HELPER'], 'check']))\n"
         "elif name == 'tailscale':\n"
         "    if sys.argv[1] == 'status':\n"
-        "        print(json.dumps({'BackendState': os.environ.get('BACKEND_STATE', 'Running')}))\n"
+        "        tags = [t for t in os.environ.get('SELF_TAGS', '').split(',') if t]\n"
+        "        state = os.environ.get('BACKEND_STATE', 'Running')\n"
+        "        payload = {'BackendState': state, 'Self': {}}\n"
+        "        if tags:\n"
+        "            payload['Self']['Tags'] = tags\n"
+        "        print(json.dumps(payload))\n"
         "    elif sys.argv[2] == 'status':\n"
         "        service = os.environ.get('SERVE_READBACK_SERVICE', "
         "os.environ.get('t3code_tailscale_service', ''))\n"
@@ -679,6 +684,7 @@ SERVICE_PROXY = {
     "t3code_tailscale_service": "svc:t3code",
     "t3code_tailscale_target": "http://127.0.0.1:3773",
     "t3code_proxy_retries": "2",
+    "SELF_TAGS": "tag:services",
 }
 
 
@@ -721,7 +727,8 @@ def test_r5_tailscale_service_lifecycle_and_readback(
     assert stop.returncode == 0, stop.stderr
     assert any(
         e["command"] == "tailscale"
-        and e["args"] == ["serve", "--service=svc:t3code", f"--https={expected_port}", "off"]
+        and e["args"]
+        == ["serve", "--service=svc:t3code", f"--https={expected_port}", "--set-path=/", "off"]
         for e in events
     )
 
@@ -764,7 +771,6 @@ def test_r5_tailscale_service_rejects_mismatched_readback(home, sandbox, hook, o
         {"t3code_tailscale_service": "svc:" + "a" * 64},
         {"t3code_tailscale_https_port": "0443"},
         {"t3code_port": "03773", "t3code_tailscale_target": "http://127.0.0.1:03773"},
-        {"t3code_proxy_retries": "01"},
         {"t3code_user": "-service"},
     ],
 )
@@ -775,6 +781,33 @@ def test_r5_rejects_invalid_service_names_leading_zeros_and_flag_usernames(
     assert result.returncode != 0
     assert result.stderr
     assert not any(e["command"] in {"su", "tailscale"} for e in events)
+
+
+@pytest.mark.parametrize("adapter", [("-r4", "-r5")], indirect=True)
+def test_r5_tailscale_service_rejects_untagged_node_before_start(home, sandbox, hook):
+    runtime(home)
+    state(home)
+    pre, events = hook(home, sandbox, config=SERVICE_PROXY | {"SELF_TAGS": ""})
+    assert pre.returncode != 0
+    assert "tagged" in pre.stderr.lower()
+    status_calls = [e for e in events if e["command"] == "tailscale" and e["args"][0] == "status"]
+    assert len(status_calls) == 1
+    assert not any(e["command"] == "tailscale" and e["args"][0] == "serve" for e in events)
+
+
+@pytest.mark.parametrize("adapter", [("-r4", "-r5")], indirect=True)
+def test_r5_node_level_tailscale_allows_untagged_node_and_zero_padded_retries(home, sandbox, hook):
+    runtime(home)
+    state(home)
+    config = PROXY | {"SELF_TAGS": "", "t3code_proxy_retries": "01"}
+    pre, _ = hook(home, sandbox, config=config)
+    assert pre.returncode == 0, pre.stderr
+    stop, events = hook(home, sandbox, "stop_post", config)
+    assert stop.returncode == 0, stop.stderr
+    assert any(
+        e["command"] == "tailscale" and e["args"] == ["serve", "--https=9443", "off"]
+        for e in events
+    )
 
 
 @pytest.mark.parametrize("adapter", [("-r4", "-r5")], indirect=True)
