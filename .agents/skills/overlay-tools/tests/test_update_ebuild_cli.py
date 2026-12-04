@@ -1,6 +1,6 @@
 import argparse
 from pathlib import Path
-from subprocess import CalledProcessError, run
+from subprocess import CalledProcessError, CompletedProcess, run
 from typing import Any
 
 import pytest
@@ -338,10 +338,11 @@ class TestCommitFlowHelpers:
             ),
         )
 
-        feature_branch, existing_pr = prepare_pr_branch(Log(), plan)
+        feature_branch, existing_pr, pr_head = prepare_pr_branch(Log(), plan)
 
         assert feature_branch == context.feature_branch
         assert existing_pr is None
+        assert pr_head is None
         assert ("fetch", context.base_branch, None) in calls
         assert ("reset", context.feature_branch, f"origin/{context.base_branch}") in calls
         assert not any(call[0] == "checkout" for call in calls)
@@ -447,11 +448,17 @@ class TestCommitFlowHelpers:
             ),
         )
 
-        feature_branch, existing_pr = prepare_pr_branch(Log(), plan)
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.run",
+            lambda cmd, cwd: CompletedProcess(cmd, 0, stdout="fetched-head\n"),
+        )
+        feature_branch, existing_pr, pr_head = prepare_pr_branch(Log(), plan)
 
         assert feature_branch == context.feature_branch
         assert existing_pr == pr_ref
-        assert ("checkout", context.feature_branch) in calls
+        assert pr_head == "fetched-head"
+        assert ("fetch", context.feature_branch) in calls
+        assert not any(call[0] == "checkout" for call in calls)
         assert not any(call[0] == "reset" for call in calls)
 
     def test_collect_paths_to_stage_skips_missing_deleted_cache(self, tmp_path: Path):
@@ -756,7 +763,9 @@ class TestCommitFlowHelpers:
 
 
 class TestPrGuardrails:
-    def test_refreshes_open_hex_pr_from_its_latest_ebuild(self, monkeypatch, tmp_path: Path):
+    def test_refreshes_open_hex_pr_from_its_latest_ebuild(
+        self, monkeypatch, tmp_path: Path, capsys
+    ):
         checkout = tmp_path / "overlay"
         checkout.mkdir()
         remote = tmp_path / "origin.git"
@@ -822,8 +831,20 @@ class TestPrGuardrails:
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", manifest)
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_egencache_update", egencache)
 
-        def update(version: str) -> int:
-            return main(["--pr", "--version", version, str(pkg)])
+        def update(version: str, *flags: str) -> int:
+            return main(["--pr", "--version", version, str(pkg), *flags])
+
+        assert update("3.5.2", "--dry-run") == 0
+        assert "skipping 3.5.2" in capsys.readouterr().err
+        assert update("3.6.0", "--dry-run") == 0
+        preview = capsys.readouterr().err
+        assert "hex-bin-3.5.2.ebuild → hex-bin-3.6.0.ebuild" in preview
+        assert "hex-bin-3.3.0.ebuild" in preview
+        assert "hex-bin-3.2.0" not in preview
+        assert git("branch", "--show-current") == "master"
+        assert git("rev-parse", branch) == git("rev-parse", "master")
+        assert git("status", "--porcelain") == ""
+        assert artifact_calls == edits == []
 
         assert update("3.6.0") == 0
         assert git("branch", "--show-current") == "master"
@@ -853,6 +874,21 @@ class TestPrGuardrails:
         assert git("branch", "--show-current") == "master"
         assert artifact_calls == ["manifest", "cache"]
         assert len(edits) == 1
+
+        # Simulate an update commit left on the local branch by a rejected push.
+        git("checkout", branch)
+        (pkg / "hex-bin-3.7.0.ebuild").write_text(reviewed_ebuild)
+        git("add", ".")
+        git("commit", "-m", "Unpublished Hex update")
+        unpublished = git("rev-parse", "HEAD")
+        git("checkout", "master")
+        assert update("3.7.0") == 1
+        assert "unpublished local commits" in capsys.readouterr().err
+        assert update("3.7.0", "--dry-run") == 1
+        assert "unpublished local commits" in capsys.readouterr().err
+        assert git("rev-parse", branch) == unpublished
+        assert git("rev-parse", head) == updated_sha
+        assert git("branch", "--show-current") == "master"
 
     def test_pr_rejects_skip_git(self):
         with pytest.raises(SystemExit) as excinfo:
