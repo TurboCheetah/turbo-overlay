@@ -123,6 +123,10 @@ Normal bumps retain two previous non-live ebuilds plus the new version, three
 total. Live ebuilds are retained separately. `OVERLAY_TOOLS_KEEP_VERSIONS`
 overrides the total non-live retention count with a positive integer.
 
+When `--pr` finds an open update PR, it fetches the PR branch and uses its
+latest ebuild as the template for a newer release. The branch's versions
+count toward retention. Requests for the same or an older version are skipped.
+
 ### test-ebuild
 
 Run a specific version through real Portage phases in a disposable Gentoo

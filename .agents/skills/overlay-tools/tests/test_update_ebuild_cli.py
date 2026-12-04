@@ -1,6 +1,6 @@
 import argparse
 from pathlib import Path
-from subprocess import CalledProcessError
+from subprocess import CalledProcessError, run
 from typing import Any
 
 import pytest
@@ -756,6 +756,104 @@ class TestCommitFlowHelpers:
 
 
 class TestPrGuardrails:
+    def test_refreshes_open_hex_pr_from_its_latest_ebuild(self, monkeypatch, tmp_path: Path):
+        checkout = tmp_path / "overlay"
+        checkout.mkdir()
+        remote = tmp_path / "origin.git"
+        pkg = checkout / "app-accessibility" / "hex-bin"
+        cache = checkout / "metadata" / "md5-cache" / "app-accessibility"
+        branch = "update/app-accessibility-hex-bin"
+
+        def git(*args: str) -> str:
+            return run(
+                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        git("init", "-b", "master")
+        git("config", "user.name", "Overlay Test")
+        git("config", "user.email", "test@example.com")
+        git("init", "--bare", str(remote))
+        git("remote", "add", "origin", str(remote))
+        (checkout / "profiles").mkdir()
+        (checkout / "profiles" / "repo_name").write_text("test-overlay\n")
+        pkg.mkdir(parents=True)
+        cache.mkdir(parents=True)
+        for version in ("3.2.0", "3.3.0", "3.4.0"):
+            (pkg / f"hex-bin-{version}.ebuild").write_text("EAPI=8\n")
+            (cache / f"hex-bin-{version}").write_text("base metadata\n")
+        git("add", ".")
+        git("commit", "-m", "Base versions")
+        git("push", "origin", "master")
+        git("branch", branch)
+        git("checkout", "-b", "publish-pr")
+        git("rm", str(pkg / "hex-bin-3.2.0.ebuild"), str(cache / "hex-bin-3.2.0"))
+        reviewed_ebuild = 'EAPI=8\nRDEPEND=">=sys-libs/glibc-2.36"\n'
+        (pkg / "hex-bin-3.5.2.ebuild").write_text(reviewed_ebuild)
+        (cache / "hex-bin-3.5.2").write_text("reviewed metadata\n")
+        git("add", ".")
+        git("commit", "-m", "Open PR with reviewed Hex packaging")
+        git("push", "origin", f"HEAD:refs/heads/{branch}")
+        git("checkout", "master")
+
+        pr = PullRequestRef(155, "https://github.com/example/overlay/pull/155", "OPEN", branch)
+        edits: list[dict[str, Any]] = []
+        artifact_calls: list[str] = []
+
+        def manifest(path: Path) -> None:
+            artifact_calls.append("manifest")
+            (path.parent / "Manifest").write_text(
+                "\n".join(sorted(ebuild.name for ebuild in path.parent.glob("*.ebuild")))
+            )
+
+        def egencache(repo_root: Path, *, repo_name: str, atom: str) -> None:
+            artifact_calls.append("cache")
+            (cache / "hex-bin-3.6.0").write_text("new metadata\n")
+
+        monkeypatch.delenv("OVERLAY_TOOLS_KEEP_VERSIONS", raising=False)
+        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+            lambda *args, **kwargs: pr,
+        )
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_edit_pr",
+            lambda repo_root, **kwargs: edits.append(kwargs),
+        )
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", manifest)
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_egencache_update", egencache)
+
+        def update(version: str) -> int:
+            return main(["--pr", "--version", version, str(pkg)])
+
+        assert update("3.6.0") == 0
+        assert git("branch", "--show-current") == "master"
+        head = f"origin/{branch}"
+        atom = "app-accessibility/hex-bin"
+        assert git("show", f"{head}:{atom}/hex-bin-3.6.0.ebuild") == reviewed_ebuild.strip()
+        assert git("show", f"{head}:{atom}/Manifest").splitlines() == [
+            "hex-bin-3.4.0.ebuild",
+            "hex-bin-3.5.2.ebuild",
+            "hex-bin-3.6.0.ebuild",
+        ]
+        assert git(
+            "ls-tree", "--name-only", f"{head}:metadata/md5-cache/app-accessibility"
+        ).splitlines() == [
+            "hex-bin-3.4.0",
+            "hex-bin-3.5.2",
+            "hex-bin-3.6.0",
+        ]
+        assert len(edits) == 1
+        assert edits[0]["number"] == 155
+        assert edits[0]["title"] == f"{atom}: add 3.6.0, drop 3.3.0"
+        assert "**Previous**: `3.5.2`" in edits[0]["body"]
+        updated_sha = git("rev-parse", head)
+
+        assert update("3.6.0") == update("3.5.2") == 0
+        assert git("rev-parse", head) == updated_sha
+        assert git("branch", "--show-current") == "master"
+        assert artifact_calls == ["manifest", "cache"]
+        assert len(edits) == 1
+
     def test_pr_rejects_skip_git(self):
         with pytest.raises(SystemExit) as excinfo:
             main(["--pr", "--skip-git", "--version", "1.0.0", "media-video/hayase-bin"])

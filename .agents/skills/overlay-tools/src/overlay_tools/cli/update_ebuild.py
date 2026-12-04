@@ -4,7 +4,7 @@ import argparse
 import errno
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from subprocess import CalledProcessError
 
@@ -40,9 +40,9 @@ from overlay_tools.core.overlay import (
     read_repo_name,
     select_ebuilds_to_drop,
 )
-from overlay_tools.core.subprocess_utils import run_ebuild_manifest, run_egencache_update
+from overlay_tools.core.subprocess_utils import run, run_ebuild_manifest, run_egencache_update
 from overlay_tools.core.update_policy import load_update_exclusions
-from overlay_tools.core.versions import normalize_gentoo_version
+from overlay_tools.core.versions import compare_versions, normalize_gentoo_version
 
 
 @dataclass(frozen=True)
@@ -221,7 +221,7 @@ def build_context(args: argparse.Namespace, normalized_version: str) -> UpdateCo
         raise ValueError("No non-live ebuilds found")
 
     new_filename = f"{latest.pn}-{normalized_version}.ebuild"
-    if (pkg_path / new_filename).exists():
+    if (not args.pr or args.dry_run) and (pkg_path / new_filename).exists():
         raise ValueError(f"Ebuild already exists: {new_filename}")
 
     category = pkg_path.parent.name
@@ -415,9 +415,18 @@ def prepare_pr_branch(log: Logger, plan: UpdatePlan) -> tuple[str, PullRequestRe
         log.info("Will create new PR if none exists for this branch")
 
     local_exists = git_branch_exists(feature_branch, plan.context.repo_root)
-    remote_exists = git_branch_exists(feature_branch, plan.context.repo_root, remote=True)
 
-    if existing_pr_ref is None and (local_exists or remote_exists):
+    if existing_pr_ref:
+        if not git_fetch_branch(plan.context.repo_root, feature_branch):
+            raise RuntimeError(f"Failed to fetch origin/{feature_branch} for the open PR")
+        log.step("branch", f"checkout {feature_branch}")
+        git_checkout_branch(
+            feature_branch,
+            plan.context.repo_root,
+            create=not local_exists,
+            start_point="FETCH_HEAD" if not local_exists else None,
+        )
+    elif local_exists or git_branch_exists(feature_branch, plan.context.repo_root, remote=True):
         if not git_fetch_branch(plan.context.repo_root, plan.context.base_branch):
             raise RuntimeError(
                 "Failed to fetch origin/"
@@ -432,14 +441,6 @@ def prepare_pr_branch(log: Logger, plan: UpdatePlan) -> tuple[str, PullRequestRe
             plan.context.repo_root,
             f"origin/{plan.context.base_branch}",
         )
-    elif local_exists:
-        if remote_exists:
-            git_fetch_branch(plan.context.repo_root, feature_branch)
-        log.step("branch", f"checkout existing {feature_branch}")
-        git_checkout_branch(feature_branch, plan.context.repo_root)
-    elif remote_exists:
-        log.step("branch", f"track origin/{feature_branch}")
-        git_checkout_branch(feature_branch, plan.context.repo_root, track_remote=True)
     else:
         log.step("branch", f"create {feature_branch} from {plan.context.base_branch}")
         git_checkout_branch(
@@ -706,9 +707,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.skip_manifest and plan.context.is_git and not args.skip_git:
         log.error("--skip-manifest cannot be used for git-backed commit/PR runs")
         return 1
-    render_header(log, args, plan)
 
     if args.dry_run:
+        render_header(log, args, plan)
         return render_dry_run(log, args, plan)
 
     feature_branch = plan.context.feature_branch
@@ -722,7 +723,26 @@ def main(argv: list[str] | None = None) -> int:
                 plan.context.original_branch is not None
                 and feature_branch != plan.context.original_branch
             )
+            if existing_pr_ref:
+                run(["git", "merge", "--ff-only", "FETCH_HEAD"], cwd=context.repo_root, check=True)
 
+            ebuilds = find_ebuilds(context.pkg_path)
+            latest = select_latest_ebuild(ebuilds, exclude_live=True)
+            if not latest:
+                raise ValueError("No non-live ebuilds found on the update branch")
+            if compare_versions(normalized_version, latest.pv) <= 0:
+                log.info(
+                    f"{feature_branch} already contains {latest.pv}; skipping {normalized_version}"
+                )
+                return 0
+
+            plan = build_update_plan(
+                replace(context, ebuilds=ebuilds, latest=latest, feature_branch=feature_branch),
+                normalized_version,
+                keep_old=args.keep_old,
+            )
+
+        render_header(log, args, plan)
         applied_changes = apply_ebuild_update(log, args, plan)
         refreshed_artifacts = update_manifest_and_cache(log, args, plan)
 
