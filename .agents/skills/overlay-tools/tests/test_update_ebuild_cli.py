@@ -890,6 +890,19 @@ class TestPrGuardrails:
         assert git("rev-parse", head) == updated_sha
         assert git("branch", "--show-current") == "master"
 
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+            lambda *args, **kwargs: None,
+        )
+        git("checkout", branch)
+        assert update("3.4.1", "--dry-run") == 0
+        preview = capsys.readouterr().err
+        assert "hex-bin-3.4.0.ebuild → hex-bin-3.4.1.ebuild" in preview
+        assert "hex-bin-3.2.0.ebuild" in preview
+        assert git("branch", "--show-current") == branch
+        assert git("rev-parse", "HEAD") == unpublished
+        assert git("status", "--porcelain") == ""
+
     def test_pr_rejects_skip_git(self):
         with pytest.raises(SystemExit) as excinfo:
             main(["--pr", "--skip-git", "--version", "1.0.0", "media-video/hayase-bin"])

@@ -351,7 +351,7 @@ def render_dry_run(
     args: argparse.Namespace,
     plan: UpdatePlan,
     *,
-    pr_paths: set[Path] | None = None,
+    tree_paths: set[Path] | None = None,
 ) -> int:
     log.step("copy", f"{plan.context.latest.path.name} → {plan.new_filename}")
     if args.my_pv:
@@ -366,7 +366,9 @@ def render_dry_run(
     if plan.repo_name:
         log.step("cache", "update metadata/md5-cache")
         for drop_cache_path in plan.drop_cache_paths:
-            exists = drop_cache_path.exists() if pr_paths is None else drop_cache_path in pr_paths
+            exists = (
+                drop_cache_path.exists() if tree_paths is None else drop_cache_path in tree_paths
+            )
             if exists:
                 log.step("cache-rm", str(drop_cache_path.relative_to(plan.context.repo_root)))
     else:
@@ -428,44 +430,35 @@ def prepare_pr_branch(
             result.check_returncode()
         return feature_branch, existing_pr_ref, pr_head
 
-    if dry_run:
-        log.step("pr", f"create via {feature_branch}")
-        return feature_branch, None, None
-
-    if git_branch_exists(feature_branch, repo_root) or git_branch_exists(
+    base_branch = plan.context.base_branch
+    branch_exists = git_branch_exists(feature_branch, repo_root) or git_branch_exists(
         feature_branch, repo_root, remote=True
-    ):
-        if not git_fetch_branch(plan.context.repo_root, plan.context.base_branch):
-            raise RuntimeError(
-                "Failed to fetch origin/"
-                f"{plan.context.base_branch} before resetting {feature_branch}"
-            )
-        log.step(
-            "branch",
-            f"reset stale {feature_branch} from origin/{plan.context.base_branch}",
-        )
-        git_reset_branch(
-            feature_branch,
-            plan.context.repo_root,
-            f"origin/{plan.context.base_branch}",
-        )
+    )
+    start_point = base_branch
+    if branch_exists:
+        start_point = f"origin/{base_branch}"
+        if not git_fetch_branch(repo_root, base_branch):
+            raise RuntimeError(f"Failed to fetch {start_point} before resetting {feature_branch}")
+
+    if dry_run:
+        log.step("pr", f"create via {feature_branch} from {start_point}")
+        return feature_branch, None, start_point
+
+    if branch_exists:
+        log.step("branch", f"reset stale {feature_branch} from {start_point}")
+        git_reset_branch(feature_branch, repo_root, start_point)
     else:
-        log.step("branch", f"create {feature_branch} from {plan.context.base_branch}")
-        git_checkout_branch(
-            feature_branch,
-            plan.context.repo_root,
-            create=True,
-            start_point=plan.context.base_branch,
-        )
+        log.step("branch", f"create {feature_branch} from {start_point}")
+        git_checkout_branch(feature_branch, repo_root, create=True, start_point=start_point)
 
     return feature_branch, None, None
 
 
-def read_pr_package(context: UpdateContext, head: str) -> tuple[list[EbuildName], set[Path]]:
+def read_package_tree(context: UpdateContext, ref: str) -> tuple[list[EbuildName], set[Path]]:
     cache_dir = Path("metadata/md5-cache") / context.category
     pkg_dir = context.pkg_path.relative_to(context.repo_root)
     result = run(
-        ["git", "ls-tree", "-r", "-z", "--name-only", head, "--", str(pkg_dir), str(cache_dir)],
+        ["git", "ls-tree", "-r", "-z", "--name-only", ref, "--", str(pkg_dir), str(cache_dir)],
         cwd=context.repo_root,
     )
     paths = {context.repo_root / path for path in result.stdout.split("\0") if path}
@@ -736,19 +729,19 @@ def main(argv: list[str] | None = None) -> int:
 
     feature_branch = plan.context.feature_branch
     existing_pr_ref = None
-    pr_head = None
+    plan_ref = None
     switched_branch = False
 
     try:
-        pr_paths = None
+        tree_paths = None
         if args.pr:
-            feature_branch, existing_pr_ref, pr_head = prepare_pr_branch(
+            feature_branch, existing_pr_ref, plan_ref = prepare_pr_branch(
                 log, plan, dry_run=args.dry_run
             )
-            if not args.dry_run and not pr_head:
+            if not args.dry_run and not plan_ref:
                 switched_branch = feature_branch != context.original_branch
-            if pr_head:
-                ebuilds, pr_paths = read_pr_package(context, pr_head)
+            if plan_ref:
+                ebuilds, tree_paths = read_package_tree(context, plan_ref)
             else:
                 ebuilds = find_ebuilds(context.pkg_path)
             latest = select_latest_ebuild(ebuilds, exclude_live=True)
@@ -768,20 +761,20 @@ def main(argv: list[str] | None = None) -> int:
 
         render_header(log, args, plan)
         if args.dry_run:
-            return render_dry_run(log, args, plan, pr_paths=pr_paths)
-        if args.pr and pr_head:
+            return render_dry_run(log, args, plan, tree_paths=tree_paths)
+        if existing_pr_ref and plan_ref:
             local_exists = git_branch_exists(f"refs/heads/{feature_branch}", context.repo_root)
             git_checkout_branch(
                 feature_branch,
                 context.repo_root,
                 create=not local_exists,
-                start_point=pr_head if not local_exists else None,
+                start_point=plan_ref if not local_exists else None,
             )
             switched_branch = feature_branch != context.original_branch
             if local_exists:
-                run(["git", "merge", "--ff-only", pr_head], cwd=context.repo_root)
+                run(["git", "merge", "--ff-only", plan_ref], cwd=context.repo_root)
                 head = run(["git", "rev-parse", "HEAD"], cwd=context.repo_root).stdout.strip()
-                if head != pr_head:
+                if head != plan_ref:
                     raise RuntimeError(f"{feature_branch} changed while preparing the PR update")
         applied_changes = apply_ebuild_update(log, args, plan)
         refreshed_artifacts = update_manifest_and_cache(log, args, plan)
