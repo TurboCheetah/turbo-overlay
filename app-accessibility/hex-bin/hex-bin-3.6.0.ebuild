@@ -19,13 +19,12 @@ KEYWORDS="~amd64"
 REQUIRED_USE="elibc_glibc"
 RESTRICT="bindist mirror strip test"
 
-# Linked: alsa-lib, vulkan-loader, libxkbcommon, openssl.
+# Linked: alsa-lib, vulkan-loader, libxkbcommon, openssl, libstdc++.
 # Loaded at runtime: the X11, xcb, Xcursor, Xi and Wayland client libraries.
 # curl downloads speech models.
-# Upstream builds on Ubuntu 24.04 and documents glibc 2.39 as the floor
-# (docs/linux.md); the binary references GLIBC_2.39 symbols.
+# Upstream builds on Debian 12 and documents glibc 2.36 as the floor (docs/linux.md).
 RDEPEND="
-	>=sys-libs/glibc-2.39
+	>=sys-libs/glibc-2.36
 	dev-libs/openssl:0/3
 	dev-libs/wayland
 	media-libs/alsa-lib
