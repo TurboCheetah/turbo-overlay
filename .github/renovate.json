@@ -1,4 +1,25 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>TurboCheetah/renovate-config"]
+  "extends": ["github>TurboCheetah/renovate-config"],
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Let uv enforce the release age when it refreshes the lockfile.",
+      "matchManagers": ["pep621"],
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "minimumReleaseAge": null
+    },
+    {
+      "description": "Allow a digest refresh if Renovate has no release timestamp for it.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "Pin the digest that the workflow's current tag already resolves to.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["pinDigest"],
+      "minimumReleaseAge": null
+    }
+  ]
 }

@@ -19,6 +19,10 @@ package-dir = {"" = "src"}
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.uv]
+# Match the shared Renovate preset's release age during lockfile resolution.
+exclude-newer = "3 days"
+
 [tool.pytest.ini_options]
 testpaths = ["tests", "autopilot/tests"]
 addopts = ["-v", "--tb=short"]
