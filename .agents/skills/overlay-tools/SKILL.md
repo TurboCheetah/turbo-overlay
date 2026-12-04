@@ -93,7 +93,7 @@ ebuilds and Manifests; do not automatically uninstall existing packages.
 .agents/skills/overlay-tools/bin/update-ebuild -y -v 1.2.3 media-video/hayase-bin
 
 # With MY_PV mapping
-.agents/skills/overlay-tools/bin/update-ebuild -y -v 0.2025.12.10.08.12_p03 -m "0.2025.12.10.08.12.stable_03" x11-terms/warp-bin
+.agents/skills/overlay-tools/bin/update-ebuild -y -v 1.2.3_p00 -m "1.2.3.stable_00" category/package
 
 # Dry run
 .agents/skills/overlay-tools/bin/update-ebuild -n -v 2.0.0 net-im/goofcord
@@ -112,13 +112,25 @@ ebuilds and Manifests; do not automatically uninstall existing packages.
 | `-s, --skip-git` | Skip git operations |
 | `-l, --lenient` | Allow non-standard version formats |
 | `-k, --keep-old` | Keep old ebuild |
-| `--skip-manifest` | Skip Manifest update (for CI) |
+| `--skip-manifest` | Skip the Manifest update. In a Git checkout, pair with `--skip-git`. |
 | `-y, --yes` | Auto-commit without prompting |
 | `--pr` | Create PR after committing (implies -y) |
 | `--base BRANCH` | Base branch for PR |
 | `--branch BRANCH` | Override feature branch name |
 | `--draft` | Create PR as draft |
 | `--upstream-url URL` | Upstream release URL for PR body |
+
+Normal bumps retain two previous non-live ebuilds plus the new version, three
+total. Live ebuilds are retained separately. `OVERLAY_TOOLS_KEEP_VERSIONS`
+overrides the total non-live retention count with a positive integer.
+
+When `--pr` finds an open update PR, it fetches the PR branch and uses its
+latest ebuild as the template for a newer release. The branch's versions
+count toward retention. Requests for the same or an older version are skipped.
+`--pr --dry-run` previews the same source as an actual update without checking
+it out. It uses the base branch when there is no open PR.
+If the local copy has unpublished commits, the command reports an error and
+preserves those commits for manual recovery.
 
 ### qa-ebuild
 
@@ -181,7 +193,9 @@ Build once (`--build`); subsequent calls reuse the local Docker image and exit 2
 if it is missing. `docker/run-ebuild` is mounted from the checkout on each run,
 so script changes do not need a rebuild. Use an
 explicit PR checkout path rather than whichever branch happens to be current.
-The overlay is bind-mounted read-only; Portage's distfiles, workdir and image
+The overlay is bind-mounted read-only and copied inside the container into a
+world-readable tree (without `.git` or `.venv`), so host permissions such as a
+umask 077 checkout do not matter; Portage's distfiles, workdir and image
 are ephemeral. An exit code of zero means fetch/Manifest validation and
 unpack→install phases succeeded and the requested staged paths exist. It does
 **not** prove that RDEPEND is complete, the package is installed, or its GUI

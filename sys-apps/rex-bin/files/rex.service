@@ -1,0 +1,36 @@
+[Unit]
+Description=Rex Server
+Documentation=https://www.superlogical.com/rex
+Wants=network-online.target
+After=network-online.target
+Conflicts=rex-login-server.service
+AssertPathExists=!/run/rex/accounts
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=rex
+Group=rex
+Environment=XDG_RUNTIME_DIR=/run/rex
+Environment=REX_RUNTIME_DIR=/run/rex
+Environment=GODEBUG=
+ExecStart=/usr/bin/rex server run --listen /run/rex/server.sock --state-dir /var/lib/rex --socket-mode 0660 --log-format text
+ExecReload=/usr/bin/rex -S /run/rex/server.sock --autostart=false config reload
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+OOMPolicy=continue
+Delegate=yes
+DelegateSubgroup=server
+Environment=REX_CGROUP_DELEGATED=1
+StateDirectory=rex
+StateDirectoryMode=0700
+RuntimeDirectory=rex
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target

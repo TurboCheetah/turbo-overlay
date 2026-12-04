@@ -9,10 +9,9 @@ This file contains essential information for agentic coding agents working in th
 **turbo-overlay** - Gentoo overlay (package definitions for Portage)
 - Architecture: amd64
 - EAPI: 8 (all ebuilds)
-- Packages: 25 ebuilds across 9 unique packages in 5 categories
 - Master repository: gentoo
 
-Categories: dev-util (t3code-bin, t3code-nightly-bin, yaak-bin), media-video (hayase-bin, lossless-cut), net-im (goofcord), net-misc (ipinfo), x11-terms (warp)
+Read the tracked package directories for the current inventory rather than relying on a static package count. T3 desktop packages are retained for migration; `dev-util/t3code-openrc` is the maintained service adapter.
 
 ---
 
@@ -64,8 +63,8 @@ Located at `.agents/skills/overlay-tools/`. Requires [uv](https://github.com/ast
 # Version bump
 .agents/skills/overlay-tools/bin/update-ebuild -y -v 1.2.3 category/package
 
-# With MY_PV mapping (for packages like warp)
-.agents/skills/overlay-tools/bin/update-ebuild -y -v 0.2026.06.03.09.49_p00 -m "0.2026.06.03.09.49.stable_00" x11-terms/warp
+# With MY_PV mapping (when the upstream version string differs from PV)
+.agents/skills/overlay-tools/bin/update-ebuild -y -v 1.2.3_p00 -m "1.2.3.stable_00" category/package
 
 # Dry run to preview
 .agents/skills/overlay-tools/bin/update-ebuild -n -v 2.0.0 net-im/goofcord
@@ -95,6 +94,10 @@ unpack→install; it does not install runtime dependencies or run the app. Only 
 T3 desktop packages are deprecated. Respect `metadata/update-exclusions.json`
 before checking or bumping versions. Portage owns the OpenRC adapter only;
 upstream manages the per-user runtime.
+
+### Manually pinned packages
+
+`sys-apps/rex-bin` is re-pinned by hand; see `sys-apps/rex-bin/REPIN.md`.
 
 ### Automated Updates (GitHub Actions)
 
@@ -169,6 +172,23 @@ DEPEND="${RDEPEND}"
 - Use `${variable}` not `$variable`
 - Conditions: `[[ ... ]]` not `[ ... ]`
 - Line length: Keep under 80-100 chars
+
+### Documentation Placement
+- Package-specific procedures and notes (re-pin recipes, upgrade steps, quirks)
+  live beside the package in `<category>/<package>/`. `AGENTS.md` carries
+  conventions and at most a one-line pointer.
+- User-facing post-install information comes from `readme.gentoo` / elog, not
+  from a hand-written guide installed with `dodoc`.
+
+### Generated Files
+- `Manifest` and `metadata/md5-cache/` are generated output. Regenerate them
+  with the tools (`ebuild ... manifest`, then `egencache --update`), in that
+  order.
+- Never hand-edit a cache line to match what other packages look like. If a
+  regeneration produces an ordering-only diff, commit the generated output;
+  matching style by hand desynchronises the file from its generator.
+- For a worktree, point the repo name at it with `--repositories-configuration`
+  rather than editing repo config.
 
 ### Import/Inherit Patterns
 ```bash
@@ -398,15 +418,15 @@ die "Fatal error description"  # Exit with error
 - Revision: `foo-1.1.ebuild` → `foo-1.1-r1.ebuild` (ebuild-only changes)
 
 ### Version Retention Policy
-**Keep at least 3 previous versions** of each package in the overlay.
+**Keep two previous non-live versions plus the new version, three total by default.** Live ebuilds are retained separately. `OVERLAY_TOOLS_KEEP_VERSIONS` overrides the total non-live retention count and must be a positive integer.
 
 When adding a new version:
 1. Add the new version ebuild
 2. Update the Manifest
-3. Only remove old versions if there are **4+ versions** already present
+3. If adding the new ebuild exceeds the configured total, remove the oldest non-live versions and their matching metadata-cache entries until the total is met
 4. Commit message format when dropping: `category/package: add X.Y.Z, drop A.B.C`
 
-This provides users with rollback options and stability.
+The default leaves two previous non-live ebuilds available for rollback.
 
 ---
 
@@ -446,7 +466,7 @@ Signed-off-by: Name <email@example.com>
 
 ### Example from this overlay
 ```
-x11-terms/warp: add 0.2026.06.03.09.49_p00, drop 0.2026.05.13.09.15_pre00
+media-video/lossless-cut: add 3.70.1, drop 3.67.2
 ```
 
 ---
@@ -490,6 +510,7 @@ turbo-overlay/
 
 ### Migrations
 - **deprecated/vesktop-bin** was removed. Users should install `net-im/vesktop` from the GURU overlay (see `README.md`).
+- **x11-terms/warp** was removed (see `README.md`).
 
 ---
 
