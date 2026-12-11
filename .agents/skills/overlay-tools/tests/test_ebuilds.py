@@ -113,6 +113,7 @@ class TestUpdateEbuildVar:
         assert "1.0MY_PV=" not in content
         assert 'DESCRIPTION="Test"' in content
         assert content.count("\n") == 2
+        assert read_ebuild_vars(path, {"MY_PV"})["MY_PV"] == r'1.0\1\g<1>\n"quoted"'
 
     def test_update_nonexistent_var(self):
         with tempfile.NamedTemporaryFile(mode="w", suffix=".ebuild", delete=False) as f:

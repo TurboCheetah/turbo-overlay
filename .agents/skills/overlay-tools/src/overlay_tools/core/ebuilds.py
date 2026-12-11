@@ -37,7 +37,10 @@ def read_ebuild_vars(path: Path, keys: set[str] | None = None) -> dict[str, str]
     for match in VAR_PATTERN.finditer(content):
         name = match.group("name")
         if keys is None or name in keys:
-            result[name] = match.group("value")
+            value = match.group("value")
+            if match.group("quote") == '"':
+                value = re.sub(r'\\([\\"])', r"\1", value)
+            result[name] = value
 
     return result
 
