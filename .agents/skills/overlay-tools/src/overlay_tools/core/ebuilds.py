@@ -39,7 +39,7 @@ def read_ebuild_vars(path: Path, keys: set[str] | None = None) -> dict[str, str]
         if keys is None or name in keys:
             value = match.group("value")
             if match.group("quote") == '"':
-                value = re.sub(r'\\([\\"])', r"\1", value)
+                value = re.sub(r'\\([\\"$`])', r"\1", value)
             result[name] = value
 
     return result
@@ -53,7 +53,11 @@ def update_ebuild_var(path: Path, key: str, value: str) -> bool:
     if not pattern.search(content):
         return False
 
-    escaped_value = value.replace("\\", "\\\\").replace('"', '\\"')
+    # Escape bash double-quote metacharacters (\, ", $, `) so arbitrary
+    # values remain inert when the generated ebuild is sourced.
+    escaped_value = (
+        value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+    )
 
     # Callable replacement: re.sub must not interpret backreferences
     # (e.g. \1, \n) in the value.

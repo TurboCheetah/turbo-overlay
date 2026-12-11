@@ -233,7 +233,7 @@ class TestGitHubClientCache:
 class TestGitHubClientLatestTag:
     def test_selects_highest_version_not_lexicographically_first(self):
         def handler(request: httpx.Request) -> httpx.Response:
-            assert request.url.params["per_page"] == "30"
+            assert request.url.params["per_page"] == "100"
             # GitHub returns tags lexicographically: v1.9.0 before v1.10.0.
             return httpx.Response(
                 200,
@@ -247,3 +247,30 @@ class TestGitHubClientLatestTag:
         assert info is not None
         assert info.tag == "v1.10.0"
         assert info.version == "1.10.0"
+
+    def test_follows_link_next_pages_and_skips_non_version_tags(self):
+        pages_seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            pages_seen.append(str(request.url))
+            if request.url.params.get("page") == "2":
+                return httpx.Response(
+                    200,
+                    json=[{"name": "v2.0.0"}, {"name": "nightly"}],
+                )
+            return httpx.Response(
+                200,
+                headers={
+                    "Link": '<https://api.github.com/repos/foo/bar/tags?per_page=100&page=2>; rel="next"'
+                },
+                json=[{"name": "latest"}, {"name": "v1.10.0"}, {"name": "stable"}],
+            )
+
+        client = GitHubClient()
+        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        info = client.get_latest_tag("foo/bar")
+
+        assert len(pages_seen) == 2
+        assert info is not None
+        assert info.tag == "v2.0.0"
+        assert info.version == "2.0.0"

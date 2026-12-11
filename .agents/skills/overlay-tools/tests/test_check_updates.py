@@ -428,3 +428,23 @@ class TestChannelFilterCli:
         assert rc == 2
         assert json.loads(captured.out) == []
         assert "channel filter matched no packages" in captured.err
+
+    def test_live_only_package_does_not_fail_scan(self, monkeypatch, capsys, tmp_path: Path):
+        root = make_overlay(tmp_path)
+        write_pkg_ebuild(root / "dev-util/t3code-bin/t3code-bin-0.0.40.ebuild")
+        write_pkg_ebuild(root / "app-misc/live-only/live-only-9999.ebuild")
+        FakeGitHubClient.calls = []
+        monkeypatch.setattr(check_updates, "GitHubClient", FakeGitHubClient)
+
+        status = check_updates.check_package(
+            "app-misc", "live-only", root / "app-misc/live-only", FakeGitHubClient()
+        )
+        assert status.status == "unknown"
+        assert status.current_version == "9999"
+
+        rc = check_updates.main(["--overlay-path", str(root), "--json"])
+        captured = capsys.readouterr()
+
+        assert rc == 2
+        assert [p["name"] for p in json.loads(captured.out)] == ["t3code-bin"]
+        assert "Skipping app-misc/live-only" in captured.err

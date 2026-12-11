@@ -140,6 +140,29 @@ class TestCompareVersions:
         assert compare_versions("1.0.2", "1.000.2") == 0
         assert compare_versions("1.9", "1.10") == -1
 
+    def test_multi_suffix_pms_ordering(self):
+        # PMS 3.3 Algorithms 3.5/3.6: 1.0_alpha < 1.0_alpha_p2 < 1.0_alpha1_pre1 < 1.0_alpha1 < 1.0
+        ordered = [
+            "1.0_alpha",
+            "1.0_alpha_p2",
+            "1.0_alpha1_pre1",
+            "1.0_alpha1",
+            "1.0_alpha1_p1",
+            "1.0",
+        ]
+        for i, left in enumerate(ordered):
+            for right in ordered[i + 1 :]:
+                assert compare_versions(left, right) == -1
+                assert compare_versions(right, left) == 1
+        assert str(parse_gentoo_version("1.0_alpha_p2")) == "1.0_alpha_p2"
+
+    def test_oversized_digit_components_do_not_raise(self):
+        big1 = "1" + "0" * 5000
+        big2 = "1" + "0" * 4999 + "1"
+        assert compare_versions(f"{big1}.1", f"{big2}.1") == -1
+        assert compare_versions(f"1.{big1}", f"1.{big2}") == -1
+        assert compare_versions(f"1.0-r{big1}", f"1.0-r{big2}") == -1
+
 
 class TestNormalizeUpstreamVersion:
     def test_strips_v_prefix(self):

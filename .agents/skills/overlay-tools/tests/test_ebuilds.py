@@ -101,19 +101,26 @@ class TestUpdateEbuildVar:
         path = tmp_path / "pkg.ebuild"
         path.write_text('MY_PV="0.1"\nDESCRIPTION="Test"\n')
 
-        result = update_ebuild_var(path, "MY_PV", r'1.0\1\g<1>\n"quoted"')
+        # Intentionally omit quotes, spaces, and '$' so this specifically guards
+        # the callable-replacement fix (not just the old needs_quote branch).
+        result = update_ebuild_var(path, "MY_PV", r"1.0\1\g<1>\n")
 
         assert result is True
         content = path.read_text()
-        # Backslashes are escaped for the double-quoted value, and \1 / \g<1>
-        # / \n must not be expanded as regex backreferences by re.sub.
-        assert r'MY_PV="1.0\\1' in content
-        assert r"\g<1>" in content
-        assert '\\"quoted\\"' in content
-        assert "1.0MY_PV=" not in content
-        assert 'DESCRIPTION="Test"' in content
-        assert content.count("\n") == 2
-        assert read_ebuild_vars(path, {"MY_PV"})["MY_PV"] == r'1.0\1\g<1>\n"quoted"'
+        assert content == 'MY_PV="1.0\\\\1\\\\g<1>\\\\n"\nDESCRIPTION="Test"\n'
+        assert read_ebuild_vars(path, {"MY_PV"})["MY_PV"] == r"1.0\1\g<1>\n"
+
+    def test_update_value_escapes_shell_metacharacters(self, tmp_path: Path):
+        path = tmp_path / "pkg.ebuild"
+        path.write_text('MY_PV="0.1"\nDESCRIPTION="Test"\n')
+
+        value = '1.0 "$(id)" `whoami`'
+        result = update_ebuild_var(path, "MY_PV", value)
+
+        assert result is True
+        content = path.read_text()
+        assert content == 'MY_PV="1.0 \\"\\$(id)\\" \\`whoami\\`"\nDESCRIPTION="Test"\n'
+        assert read_ebuild_vars(path, {"MY_PV"})["MY_PV"] == value
 
     def test_update_nonexistent_var(self):
         with tempfile.NamedTemporaryFile(mode="w", suffix=".ebuild", delete=False) as f:
