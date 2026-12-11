@@ -146,6 +146,112 @@ class TestGhFindOpenUpdatePrForPackage:
             assert result.number == 42
             assert result.head_ref == "update/net-im-goofcord-1-0-1"
 
+    def test_ignores_package_name_prefix_collision(self, tmp_path):
+        with (
+            patch("shutil.which", return_value="/usr/bin/gh"),
+            patch("overlay_tools.core.gh_utils.run") as mock_run,
+        ):
+            mock_run.return_value = MagicMock(
+                stdout=json.dumps(
+                    [
+                        {
+                            "number": 42,
+                            "url": "https://github.com/owner/repo/pull/42",
+                            "state": "OPEN",
+                            "headRefName": "update/dev-util-t3code-bin",
+                            "baseRefName": "master",
+                            "updatedAt": "2025-01-13T12:00:00Z",
+                        }
+                    ]
+                )
+            )
+            result = gh_find_open_update_pr_for_package(
+                tmp_path, category="dev-util", name="t3code"
+            )
+            assert result is None
+
+    def test_ignores_digit_prefixed_sibling_package_name(self, tmp_path):
+        with (
+            patch("shutil.which", return_value="/usr/bin/gh"),
+            patch("overlay_tools.core.gh_utils.run") as mock_run,
+        ):
+            mock_run.return_value = MagicMock(
+                stdout=json.dumps(
+                    [
+                        {
+                            "number": 44,
+                            "url": "https://github.com/owner/repo/pull/44",
+                            "state": "OPEN",
+                            "headRefName": "update/dev-util-t3code-2fa",
+                            "baseRefName": "master",
+                            "updatedAt": "2025-01-13T12:00:00Z",
+                        }
+                    ]
+                )
+            )
+            result = gh_find_open_update_pr_for_package(
+                tmp_path, category="dev-util", name="t3code"
+            )
+            assert result is None
+
+    def test_prefix_collision_does_not_hijack_more_recent_pr(self, tmp_path):
+        with (
+            patch("shutil.which", return_value="/usr/bin/gh"),
+            patch("overlay_tools.core.gh_utils.run") as mock_run,
+        ):
+            mock_run.return_value = MagicMock(
+                stdout=json.dumps(
+                    [
+                        {
+                            "number": 43,
+                            "url": "https://github.com/owner/repo/pull/43",
+                            "state": "OPEN",
+                            "headRefName": "update/dev-util-t3code-bin",
+                            "baseRefName": "master",
+                            "updatedAt": "2025-01-14T12:00:00Z",
+                        },
+                        {
+                            "number": 42,
+                            "url": "https://github.com/owner/repo/pull/42",
+                            "state": "OPEN",
+                            "headRefName": "update/dev-util-t3code",
+                            "baseRefName": "master",
+                            "updatedAt": "2025-01-13T12:00:00Z",
+                        },
+                    ]
+                )
+            )
+            result = gh_find_open_update_pr_for_package(
+                tmp_path, category="dev-util", name="t3code"
+            )
+            assert result is not None
+            assert result.number == 42
+
+    def test_finds_legacy_dotted_version_branch(self, tmp_path):
+        with (
+            patch("shutil.which", return_value="/usr/bin/gh"),
+            patch("overlay_tools.core.gh_utils.run") as mock_run,
+        ):
+            mock_run.return_value = MagicMock(
+                stdout=json.dumps(
+                    [
+                        {
+                            "number": 42,
+                            "url": "https://github.com/owner/repo/pull/42",
+                            "state": "OPEN",
+                            "headRefName": "update/net-im-goofcord-1.2.3",
+                            "baseRefName": "master",
+                            "updatedAt": "2025-01-13T12:00:00Z",
+                        }
+                    ]
+                )
+            )
+            result = gh_find_open_update_pr_for_package(
+                tmp_path, category="net-im", name="goofcord"
+            )
+            assert result is not None
+            assert result.number == 42
+
     def test_ignores_unrelated_branches(self, tmp_path):
         with (
             patch("shutil.which", return_value="/usr/bin/gh"),

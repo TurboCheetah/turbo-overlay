@@ -578,7 +578,17 @@ def collect_paths_to_stage(
     cache_dir = plan.context.repo_root / "metadata" / "md5-cache" / plan.context.category
     if plan.new_cache_path in refreshed_artifacts.paths and cache_dir.exists():
         for cache_path in sorted(cache_dir.glob(f"{plan.context.name}-*")):
-            if cache_path not in paths_to_add:
+            if cache_path in paths_to_add:
+                continue
+            # Glob prefix also matches sibling packages (t3code-bin for t3code);
+            # only stage cache files that actually belong to this package.
+            try:
+                belongs_to_package = (
+                    parse_ebuild_filename(f"{cache_path.name}.ebuild").pn == plan.context.name
+                )
+            except EbuildParseError:
+                continue
+            if belongs_to_package:
                 paths_to_add.append(cache_path)
     paths_to_add.extend(applied_changes.deleted_ebuild_paths)
     paths_to_add.extend(applied_changes.deleted_cache_paths)
@@ -688,6 +698,65 @@ def create_or_update_pr(
         return 1
 
 
+def _is_package_cache_file(cache_path: Path, package_name: str) -> bool:
+    try:
+        return parse_ebuild_filename(f"{cache_path.name}.ebuild").pn == package_name
+    except EbuildParseError:
+        return False
+
+
+def _snapshot_update_dirs(plan: UpdatePlan) -> set[Path]:
+    """Record existing paths in package and cache dirs before applying updates."""
+    existing: set[Path] = set()
+    if plan.context.pkg_path.exists():
+        existing.update(plan.context.pkg_path.iterdir())
+    cache_dir = plan.context.repo_root / "metadata" / "md5-cache" / plan.context.category
+    if cache_dir.exists():
+        existing.update(cache_dir.iterdir())
+    return existing
+
+
+def discard_partial_pr_changes(
+    log: Logger,
+    plan: UpdatePlan,
+    *,
+    preexisting_paths: set[Path] | None = None,
+) -> bool:
+    """Discard uncommitted changes made on the feature branch after a --pr failure.
+
+    Restores tracked files via `git reset --hard HEAD` and removes only
+    update-owned untracked files created by this run, preserving any
+    pre-existing local files (even if ignored or hidden by git config).
+    Returns True if cleanup succeeded, False otherwise.
+    """
+    repo_root = plan.context.repo_root
+    cache_dir = repo_root / "metadata" / "md5-cache" / plan.context.category
+
+    candidates: list[Path] = [plan.new_path, plan.new_cache_path]
+    if preexisting_paths is not None:
+        candidates.append(plan.context.pkg_path / "Manifest")
+        if cache_dir.exists():
+            for cache_path in sorted(cache_dir.glob(f"{plan.context.name}-*")):
+                if _is_package_cache_file(cache_path, plan.context.name):
+                    candidates.append(cache_path)
+
+    try:
+        run(["git", "reset", "--hard", "HEAD"], cwd=repo_root)
+        seen: set[Path] = set()
+        for path in candidates:
+            if path in seen:
+                continue
+            seen.add(path)
+            if preexisting_paths is not None and path in preexisting_paths:
+                continue
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+    except (CalledProcessError, OSError, ValueError) as exc:
+        log.warning(f"Failed to discard partial PR changes: {exc}")
+        return False
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -731,6 +800,9 @@ def main(argv: list[str] | None = None) -> int:
     existing_pr_ref = None
     plan_ref = None
     switched_branch = False
+    changes_applied = False
+    preexisting_paths: set[Path] | None = None
+    commit_completed = False
 
     try:
         tree_paths = None
@@ -776,6 +848,9 @@ def main(argv: list[str] | None = None) -> int:
                 head = run(["git", "rev-parse", "HEAD"], cwd=context.repo_root).stdout.strip()
                 if head != plan_ref:
                     raise RuntimeError(f"{feature_branch} changed while preparing the PR update")
+        if args.pr:
+            preexisting_paths = _snapshot_update_dirs(plan)
+        changes_applied = True
         applied_changes = apply_ebuild_update(log, args, plan)
         refreshed_artifacts = update_manifest_and_cache(log, args, plan)
 
@@ -798,6 +873,7 @@ def main(argv: list[str] | None = None) -> int:
         commit_msg = commit_message_for_applied_changes(plan, applied_changes)
 
         commit_changes(log, plan, paths_to_add, message=commit_msg)
+        commit_completed = True
 
         if not args.pr:
             log.rule()
@@ -820,15 +896,24 @@ def main(argv: list[str] | None = None) -> int:
         log.error(str(exc))
         return 1
     finally:
+        cleanup_ok = True
+        if args.pr and changes_applied and not commit_completed:
+            cleanup_ok = discard_partial_pr_changes(log, plan, preexisting_paths=preexisting_paths)
         if switched_branch and plan.context.original_branch:
-            try:
-                log.step("branch", f"return to {plan.context.original_branch}")
-                git_checkout_branch(plan.context.original_branch, plan.context.repo_root)
-            except (CalledProcessError, OSError) as exc:
-                log.error(
-                    "Failed to return to branch "
-                    f"{plan.context.original_branch}: {format_git_error(exc)}"
+            if not cleanup_ok:
+                log.warning(
+                    "Skipping return to "
+                    f"{plan.context.original_branch} because partial PR cleanup failed"
                 )
+            else:
+                try:
+                    log.step("branch", f"return to {plan.context.original_branch}")
+                    git_checkout_branch(plan.context.original_branch, plan.context.repo_root)
+                except (CalledProcessError, OSError) as exc:
+                    log.error(
+                        "Failed to return to branch "
+                        f"{plan.context.original_branch}: {format_git_error(exc)}"
+                    )
 
 
 if __name__ == "__main__":
