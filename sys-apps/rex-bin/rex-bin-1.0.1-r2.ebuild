@@ -231,7 +231,9 @@ pkg_postinst() {
 		local dropin
 		for dropin in "${EROOT}/etc/systemd/system/rex-login-server.service.d"/*.conf; do
 			[[ -f ${dropin} ]] || continue
-			if grep -Eq '^[[:space:]]*ExecStart[[:space:]]*=[[:space:]]*[^[:space:]]|^[^#;]*--pam(=true)?([[:space:]"'"'"']|$)' "${dropin}" &&
+			if grep -Eq \
+					-e '^[[:space:]]*ExecStart[[:space:]]*=[[:space:]]*[^[:space:]]' \
+					-e '^[^#;]*--pam(=true)?([[:space:]"'"'"']|$)' "${dropin}" &&
 				! grep -Eq '^[^#;]*--pam=false([[:space:]"'"'"']|$)' "${dropin}"
 			then
 				ewarn "USE=-pam, and systemd drop-in ${dropin} overrides ExecStart"
