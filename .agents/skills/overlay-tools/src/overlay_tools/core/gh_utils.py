@@ -124,8 +124,15 @@ def gh_find_open_update_pr_for_package(
 
             # Check if branch matches our pattern
             # Exact match: update/category-name
-            # Prefix match: update/category-name-* (legacy version-specific)
-            if head_ref == branch_prefix or head_ref.startswith(f"{branch_prefix}-"):
+            # Prefix match: update/category-name-* (legacy version-specific).
+            # The suffix must start with a digit (a version) so that e.g.
+            # update/dev-util-t3code-bin does not match dev-util/t3code.
+            suffix = (
+                head_ref[len(branch_prefix) + 1 :]
+                if head_ref.startswith(f"{branch_prefix}-")
+                else ""
+            )
+            if head_ref == branch_prefix or suffix[:1].isdigit():
                 # If base filter specified, check it
                 if base and base_ref != base:
                     continue

@@ -578,7 +578,17 @@ def collect_paths_to_stage(
     cache_dir = plan.context.repo_root / "metadata" / "md5-cache" / plan.context.category
     if plan.new_cache_path in refreshed_artifacts.paths and cache_dir.exists():
         for cache_path in sorted(cache_dir.glob(f"{plan.context.name}-*")):
-            if cache_path not in paths_to_add:
+            if cache_path in paths_to_add:
+                continue
+            # Glob prefix also matches sibling packages (t3code-bin for t3code);
+            # only stage cache files that actually belong to this package.
+            try:
+                belongs_to_package = (
+                    parse_ebuild_filename(f"{cache_path.name}.ebuild").pn == plan.context.name
+                )
+            except EbuildParseError:
+                continue
+            if belongs_to_package:
                 paths_to_add.append(cache_path)
     paths_to_add.extend(applied_changes.deleted_ebuild_paths)
     paths_to_add.extend(applied_changes.deleted_cache_paths)
@@ -688,6 +698,35 @@ def create_or_update_pr(
         return 1
 
 
+def discard_partial_pr_changes(log: Logger, plan: UpdatePlan) -> None:
+    """Discard uncommitted changes made on the feature branch after a --pr failure.
+
+    --pr requires a clean working tree before switching branches, so any
+    tracked modifications/deletions and untracked files under the package
+    and cache directories at this point were created by this run. Restoring
+    them here keeps partial changes (new ebuild, Manifest, dropped ebuilds)
+    from bleeding onto the original branch when it is checked back out.
+    """
+    repo_root = plan.context.repo_root
+
+    def repo_relative(path: Path) -> str:
+        try:
+            return str(path.relative_to(repo_root))
+        except ValueError:
+            return str(path)
+
+    cache_dir = repo_root / "metadata" / "md5-cache" / plan.context.category
+    clean_paths = [repo_relative(plan.context.pkg_path)]
+    if cache_dir.exists():
+        clean_paths.append(repo_relative(cache_dir))
+
+    try:
+        run(["git", "reset", "--hard", "HEAD"], cwd=repo_root)
+        run(["git", "clean", "-fd", "--", *clean_paths], cwd=repo_root)
+    except (CalledProcessError, OSError, ValueError) as exc:
+        log.warning(f"Failed to discard partial PR changes: {exc}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -731,6 +770,8 @@ def main(argv: list[str] | None = None) -> int:
     existing_pr_ref = None
     plan_ref = None
     switched_branch = False
+    commit_completed = False
+    has_error = False
 
     try:
         tree_paths = None
@@ -798,6 +839,7 @@ def main(argv: list[str] | None = None) -> int:
         commit_msg = commit_message_for_applied_changes(plan, applied_changes)
 
         commit_changes(log, plan, paths_to_add, message=commit_msg)
+        commit_completed = True
 
         if not args.pr:
             log.rule()
@@ -817,10 +859,13 @@ def main(argv: list[str] | None = None) -> int:
             log.success("Done!")
         return result
     except (CalledProcessError, OSError, OverlayToolsError, RuntimeError, ValueError) as exc:
+        has_error = True
         log.error(str(exc))
         return 1
     finally:
         if switched_branch and plan.context.original_branch:
+            if args.pr and has_error and not commit_completed:
+                discard_partial_pr_changes(log, plan)
             try:
                 log.step("branch", f"return to {plan.context.original_branch}")
                 git_checkout_branch(plan.context.original_branch, plan.context.repo_root)

@@ -13,6 +13,7 @@ from overlay_tools.cli.update_ebuild import (
     collect_paths_to_stage,
     commit_changes,
     commit_message_for_applied_changes,
+    discard_partial_pr_changes,
     main,
     prepare_pr_branch,
     render_dry_run,
@@ -209,6 +210,34 @@ def make_context(tmp_path: Path) -> UpdateContext:
         feature_branch="update/dev-util-t3code-bin",
         original_branch="master",
     )
+
+
+def make_pr_repo(tmp_path: Path) -> tuple[Path, Path]:
+    """Create a real git repo on master with cat/pkg 1.0.0-1.2.0 committed."""
+    checkout = tmp_path / "overlay"
+    checkout.mkdir()
+    pkg = checkout / "cat" / "pkg"
+    cache = checkout / "metadata" / "md5-cache" / "cat"
+    pkg.mkdir(parents=True)
+    cache.mkdir(parents=True)
+    (checkout / "profiles").mkdir()
+    (checkout / "profiles" / "repo_name").write_text("test-overlay\n", encoding="utf-8")
+
+    def git(*args: str) -> str:
+        return run(
+            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-b", "master")
+    git("config", "user.name", "Overlay Test")
+    git("config", "user.email", "test@example.com")
+    for version in ("1.0.0", "1.1.0", "1.2.0"):
+        (pkg / f"pkg-{version}.ebuild").write_text("EAPI=8\n", encoding="utf-8")
+        (cache / f"pkg-{version}").write_text("metadata\n", encoding="utf-8")
+    (pkg / "Manifest").write_text("original\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "Base versions")
+    return checkout, pkg
 
 
 class TestCommitFlowHelpers:
@@ -532,6 +561,40 @@ class TestCommitFlowHelpers:
             plan.new_cache_path,
             old_cache_path,
         ]
+
+    def test_collect_paths_to_stage_skips_prefix_collision_cache(self, tmp_path: Path):
+        pkg_path = tmp_path / "dev-util" / "t3code"
+        pkg_path.mkdir(parents=True)
+        context = UpdateContext(
+            category="dev-util",
+            name="t3code",
+            pkg_path=pkg_path,
+            repo_root=tmp_path,
+            is_git=True,
+            latest=EbuildName("t3code", "1.0.0", pkg_path / "t3code-1.0.0.ebuild"),
+            ebuilds=[EbuildName("t3code", "1.0.0", pkg_path / "t3code-1.0.0.ebuild")],
+            base_branch="master",
+            feature_branch="update/dev-util-t3code",
+            original_branch="master",
+        )
+        plan = build_update_plan(context, "1.1.0", keep_old=False)
+        manifest_path = pkg_path / "Manifest"
+        plan.new_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        plan.new_cache_path.write_text("", encoding="utf-8")
+        own_cache = plan.new_cache_path.parent / "t3code-0.9.0"
+        own_cache.write_text("", encoding="utf-8")
+        sibling_cache = plan.new_cache_path.parent / "t3code-bin-1.0.0"
+        sibling_cache.write_text("", encoding="utf-8")
+        (plan.new_cache_path.parent / "t3code-notes").write_text("", encoding="utf-8")
+
+        paths = collect_paths_to_stage(
+            plan,
+            AppliedChanges(deleted_ebuild_paths=(), deleted_cache_paths=()),
+            RefreshedArtifacts(paths=(manifest_path, plan.new_cache_path)),
+        )
+
+        assert paths == [plan.new_path, manifest_path, plan.new_cache_path, own_cache]
+        assert sibling_cache not in paths
 
     def test_collect_paths_to_stage_skips_stale_manifest_and_cache(self, tmp_path: Path):
         context = make_context(tmp_path)
@@ -1065,3 +1128,112 @@ class TestPrGuardrails:
 
         assert result == 0
         assert checkout_calls == []
+
+    def test_discard_partial_pr_changes_resets_and_cleans_scoped_paths(
+        self, monkeypatch, tmp_path: Path
+    ):
+        context = make_context(tmp_path)
+        plan = build_update_plan(context, "0.0.11", keep_old=False)
+        plan.new_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        calls: list[tuple[list[str], Path | None]] = []
+
+        class Log(Logger):
+            def __init__(self) -> None:
+                super().__init__(quiet=True)
+
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.run",
+            lambda cmd, cwd=None, **_kwargs: (
+                calls.append((cmd, cwd)) or CompletedProcess(cmd, 0, stdout="")
+            ),
+        )
+
+        discard_partial_pr_changes(Log(), plan)
+
+        assert calls == [
+            (["git", "reset", "--hard", "HEAD"], tmp_path),
+            (
+                [
+                    "git",
+                    "clean",
+                    "-fd",
+                    "--",
+                    str(Path("dev-util") / "t3code-bin"),
+                    str(Path("metadata") / "md5-cache" / "dev-util"),
+                ],
+                tmp_path,
+            ),
+        ]
+
+    def test_failed_pr_run_leaves_original_branch_clean(self, monkeypatch, tmp_path: Path):
+        checkout, pkg = make_pr_repo(tmp_path)
+        cache = checkout / "metadata" / "md5-cache" / "cat"
+
+        def git(*args: str) -> str:
+            return run(
+                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        def failing_manifest(path: Path) -> None:
+            (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
+            (checkout / "notes.txt").write_text("keep me\n", encoding="utf-8")
+            raise RuntimeError("manifest boom")
+
+        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", failing_manifest)
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.run_egencache_update", lambda *args, **kwargs: None
+        )
+
+        assert main(["--pr", "--version", "1.3.0", str(pkg)]) == 1
+
+        assert git("branch", "--show-current") == "master"
+        assert not (pkg / "pkg-1.3.0.ebuild").exists()
+        assert (pkg / "pkg-1.0.0.ebuild").exists()
+        assert (pkg / "Manifest").read_text(encoding="utf-8") == "original\n"
+        assert (cache / "pkg-1.0.0").exists()
+        assert not (cache / "pkg-1.3.0").exists()
+        # Scoped cleanup must not wipe unrelated untracked files.
+        assert (checkout / "notes.txt").read_text(encoding="utf-8") == "keep me\n"
+        (checkout / "notes.txt").unlink()
+        assert git("status", "--porcelain") == ""
+        assert git("rev-parse", "update/cat-pkg") == git("rev-parse", "master")
+
+    def test_pr_failure_after_commit_preserves_commit(self, monkeypatch, tmp_path: Path):
+        checkout, pkg = make_pr_repo(tmp_path)
+        cache = checkout / "metadata" / "md5-cache" / "cat"
+
+        def git(*args: str) -> str:
+            return run(
+                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        def write_manifest(path: Path) -> None:
+            (path.parent / "Manifest").write_text("updated\n", encoding="utf-8")
+
+        def write_cache(repo_root: Path, *, repo_name: str, atom: str) -> None:
+            (cache / "pkg-1.3.0").write_text("new metadata\n", encoding="utf-8")
+
+        def failing_push(*args: Any, **kwargs: Any) -> None:
+            raise CalledProcessError(1, ["git", "push"])
+
+        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", write_manifest)
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_egencache_update", write_cache)
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.git_push", failing_push)
+
+        assert main(["--pr", "--version", "1.3.0", str(pkg)]) == 1
+
+        assert git("branch", "--show-current") == "master"
+        assert git("status", "--porcelain") == ""
+        assert git("rev-parse", "update/cat-pkg") != git("rev-parse", "master")
+        assert git("show", "update/cat-pkg:cat/pkg/pkg-1.3.0.ebuild") == "EAPI=8"
+        assert not (pkg / "pkg-1.3.0.ebuild").exists()
