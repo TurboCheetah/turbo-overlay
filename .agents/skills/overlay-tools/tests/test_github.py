@@ -258,11 +258,12 @@ class TestGitHubClientLatestTag:
                     200,
                     json=[{"name": "v2.0.0"}, {"name": "nightly"}],
                 )
+            next_link = (
+                '<https://api.github.com/repos/foo/bar/tags?per_page=100&page=2>; rel="next"'
+            )
             return httpx.Response(
                 200,
-                headers={
-                    "Link": '<https://api.github.com/repos/foo/bar/tags?per_page=100&page=2>; rel="next"'
-                },
+                headers={"Link": next_link},
                 json=[{"name": "latest"}, {"name": "v1.10.0"}, {"name": "stable"}],
             )
 
