@@ -56,6 +56,8 @@ def review_body(encoded, head):
 
 def assert_current_head(token, number, head):
     pr = api(token, "GET", f"/pulls/{number}")
+    if pr.get("state") != "open":
+        raise ValueError("PR is not open")
     if (
         pr["head"]["sha"] != head
         or pr["base"]["ref"] != "master"
@@ -77,6 +79,8 @@ def post(token, number, head, body, kind, reply_to=0, dry_run=False):
         target = api(token, "GET", f"/pulls/comments/{reply_to}")
         if target["pull_request_url"] != f"{API}/pulls/{number}":
             raise ValueError("reply target is not on the requested PR")
+        if target.get("in_reply_to_id") is not None:
+            raise ValueError("reply target must be a root review thread comment")
     if dry_run:
         return {"dry_run": True, "number": number, "head": head, "kind": kind}
     if kind == "review":
@@ -134,12 +138,17 @@ def post(token, number, head, body, kind, reply_to=0, dry_run=False):
             for c in comment_pages(token, path)
             if (c.get("user") or {}).get("login") == BOT
             and c.get("in_reply_to_id") == reply_to
-            and c.get("body") == body
+            and marker in (c.get("body") or "")
         ]
         if len(existing) > 1:
             raise ValueError("multiple bot replies for this thread; manual cleanup required")
         if existing:
-            result = existing[0]
+            found = existing[0]
+            if found["body"] == body:
+                result = found
+            else:
+                assert_current_head(token, number, head)
+                result = api(token, "PATCH", f"/pulls/comments/{found['id']}", {"body": body})
         else:
             assert_current_head(token, number, head)
             result = api(token, "POST", f"{path}/{reply_to}/replies", {"body": body})
