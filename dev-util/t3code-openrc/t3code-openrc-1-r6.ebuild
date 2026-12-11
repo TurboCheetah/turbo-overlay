@@ -15,7 +15,7 @@ KEYWORDS="~amd64"
 IUSE="tailscale"
 
 RDEPEND="
-	app-misc/jq
+	app-misc/jq[oniguruma]
 	net-misc/curl
 	sys-apps/coreutils
 	sys-apps/openrc
@@ -25,12 +25,13 @@ RDEPEND="
 "
 
 src_install() {
-	newinitd "${FILESDIR}/t3code.initd" t3code
-	newconfd "${FILESDIR}/t3code.confd" t3code
+	newinitd "${FILESDIR}/t3code.initd-r6" t3code
+	newconfd "${FILESDIR}/t3code.confd-r5" t3code
 
 	exeinto /usr/libexec
-	doexe "${FILESDIR}/t3code-openrc"
+	newexe "${FILESDIR}/t3code-openrc-r6" t3code-openrc
 
+	local README_GENTOO_SUFFIX="-r5"
 	readme.gentoo_create_doc
 	# Keep it readable with plain less, as the elog footer invites.
 	docompress -x "/usr/share/doc/${PF}/README.gentoo"
@@ -43,15 +44,29 @@ pkg_postinst() {
 	# never saw it either. Print it once when replacing any of those.
 	#
 	# Accepted trade: a host that installed -1-r2 fresh already saw the doc and
-	# will see it once more on its move to -1-r3. That duplicate is deliberate,
-	# because the ebuild cannot tell the two -1-r2 cohorts apart and a silent gap
-	# is worse than a repeat. Upgrading from -1-r3 or later stays quiet.
+	# sees it again on a direct upgrade to -1-r6. The ebuild cannot tell the two
+	# -1-r2 cohorts apart, so it prefers a repeat to a silent gap. Upgrades
+	# from -1-r3 or later stay quiet.
 	local v
 	for v in ${REPLACING_VERSIONS}; do
 		ver_test "${v}" -le 1-r2 && FORCE_PRINT_ELOG=1
 	done
 	readme.gentoo_print_elog
 
-	ewarn "Review config-protect updates and any custom /usr/local/libexec wrapper."
-	ewarn "No existing service is automatically replaced, enabled or restarted."
+	ewarn "Review config-protect updates (dispatch-conf/etc-update) and any custom local wrapper."
+	ewarn "No existing service is automatically replaced, enabled, or restarted."
+}
+
+pkg_prerm() {
+	[[ -z ${REPLACED_BY_VERSION} ]] || return 0
+
+	local pidfile svc
+	for pidfile in "${EROOT}/run/t3code.pid" "${EROOT}"/run/t3code[.-]*.pid; do
+		[[ -f ${pidfile} ]] || continue
+		svc=${pidfile##*/}
+		svc=${svc%.pid}
+		ewarn "A t3code OpenRC service appears to be running (${pidfile})."
+		ewarn "Stop it before removing the service script so any Tailscale Serve"
+		ewarn "mapping is cleaned up: rc-service ${svc} stop"
+	done
 }

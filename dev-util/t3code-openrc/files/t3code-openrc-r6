@@ -29,14 +29,28 @@ complete_runtime() {
 		fail 'runtime is incomplete: sentinel must match version'
 }
 check() {
+	[ ! -L "${state}" ] || fail 'service-state.json must not be a symlink'
+	if [ ! -e "${state}" ]; then
+		runtime_dir=${state%/*}
+		[ -d "${runtime_dir}" ] && [ -r "${runtime_dir}" ] && [ -x "${runtime_dir}" ] ||
+			fail 'runtime directory is missing or inaccessible'
+		fail 'state is missing. For a fresh setup only, run initialize EXACT_VERSION as the service user'
+	fi
 	# jq -s on a FIFO would block forever and hang OpenRC's preflight.
 	[ -f "${state}" ] || fail 'state must be a regular file'
-	jq -se 'length == 1 and (.[0] | type == "object" and .protocol == 3)' \
-		"${state}" >/dev/null 2>&1 || fail 'state must be valid protocol 3 JSON'
-	version=$(jq -er --arg pattern "${semver}" \
-		'.activeVersion | select(type == "string") |
-			select(test($pattern) and (contains("\n") | not))' "${state}") ||
-		fail 'state activeVersion must be an exact version'
+	version=$(jq -Rser --arg pattern "${semver}" '
+		# jq accepts non-JSON number tokens such as NaN and +1. Check tokens
+		# outside quoted strings, then let fromjson validate the structure.
+		def json_tokens:
+			gsub("\"([^\"\\\\]|\\\\.)*\""; "\"\"")
+			| all(scan("[^][{},: \t\r\n]+");
+				test("^(\"\"|true|false|null|-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?)$"));
+		select(json_tokens) | fromjson
+		| select(type == "object" and (.protocol == 3 or .protocol == 4))
+		| .activeVersion | select(type == "string")
+		| select(test($pattern) and (contains("\n") | not))
+	' "${state}" 2>/dev/null) ||
+		fail 'state must be valid JSON with numeric protocol 3 or 4 and an exact version'
 	complete_runtime
 }
 nonroot() {
@@ -50,8 +64,9 @@ service_environment() {
 	case ${HOME:-} in /*) ;; *) fail 'an absolute user HOME is required' ;; esac
 	T3CODE_HOST=127.0.0.1
 	T3CODE_PORT=${T3CODE_PORT:-3773}
-	case ${T3CODE_PORT} in ''|*[!0-9]*) fail 'invalid server port' ;; esac
-	[ "${T3CODE_PORT}" -gt 0 ] && [ "${T3CODE_PORT}" -le 65535 ] || fail 'invalid server port'
+	case ${T3CODE_PORT} in ''|0*|*[!0-9]*) fail 'invalid server port' ;; esac
+	[ "${#T3CODE_PORT}" -gt 5 ] && fail 'invalid server port'
+	[ "${T3CODE_PORT}" -ge 1 ] && [ "${T3CODE_PORT}" -le 65535 ] || fail 'invalid server port'
 	T3CODE_MODE=web
 	T3CODE_NO_BROWSER=true
 	T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD=false
@@ -89,6 +104,7 @@ case ${1:-} in
 			fail 'cannot create private state staging file'
 		trap 'rm -f -- "${temporary}"' 0
 		trap 'exit 1' HUP INT TERM
+		# Both protocol-3 and protocol-4 launchers accept a protocol-3 bootstrap.
 		jq -n --arg version "${version}" '{protocol: 3, activeVersion: $version}' \
 			>"${temporary}" || fail 'cannot write state'
 		# Hard-link publication is atomic and no-clobber, even if a competing
