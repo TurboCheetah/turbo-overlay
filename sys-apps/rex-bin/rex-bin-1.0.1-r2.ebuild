@@ -225,17 +225,18 @@ pkg_postinst() {
 	fi
 
 	# Systemd drop-ins are likewise administrator-edited: warn if any
-	# explicitly passes --pam or --pam=true without --pam=false.
+	# overrides ExecStart or explicitly passes --pam/--pam=true without
+	# --pam=false (Rex defaults to PAM when the flag is omitted).
 	if ! use pam; then
 		local dropin
 		for dropin in "${EROOT}/etc/systemd/system/rex-login-server.service.d"/*.conf; do
 			[[ -f ${dropin} ]] || continue
-			if grep -Eq '^[^#]*--pam(=true)?([[:space:]"'"'"']|$)' "${dropin}" &&
-				! grep -Eq '^[^#]*--pam=false([[:space:]"'"'"']|$)' "${dropin}"
+			if grep -Eq '^[[:space:]]*ExecStart[[:space:]]*=[[:space:]]*[^[:space:]]|^[^#;]*--pam(=true)?([[:space:]"'"'"']|$)' "${dropin}" &&
+				! grep -Eq '^[^#;]*--pam=false([[:space:]"'"'"']|$)' "${dropin}"
 			then
-				ewarn "USE=-pam, and systemd drop-in ${dropin} explicitly passes"
-				ewarn "--pam or --pam=true without --pam=false. Update the drop-in"
-				ewarn "to --pam=false before starting rex-login-server."
+				ewarn "USE=-pam, and systemd drop-in ${dropin} overrides ExecStart"
+				ewarn "or enables PAM without --pam=false. Ensure the effective"
+				ewarn "ExecStart passes --pam=false before starting rex-login-server."
 			fi
 		done
 	fi
