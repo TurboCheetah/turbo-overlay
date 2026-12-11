@@ -6,13 +6,18 @@
 		<email>dev@turbo.ooo</email>
 	</maintainer>
 	<longdescription lang="en">
+		Deprecated: this desktop package is deprecated and masked.
+		For the desktop application, use the upstream desktop
+		installers. For running the T3 Code CLI server under OpenRC,
+		use dev-util/t3code-openrc instead, which provides OpenRC CLI
+		service management for the user-owned runtime.
+
 		Nightly builds of T3 Code, a minimal GUI for working with code
 		and AI coding agents. Tracks the upstream -nightly release tags
-		(prereleases); use dev-util/t3code-bin for stable builds. The
-		installed launcher passes --no-sandbox to the bundled Electron
-		binary, which is common for third-party Electron apps on Gentoo
-		when the upstream build does not ship a working user-namespace
-		sandbox configuration.
+		(prereleases). The installed launcher passes --no-sandbox to
+		the bundled Electron binary, which is common for third-party
+		Electron apps on Gentoo when the upstream build does not ship
+		a working user-namespace sandbox configuration.
 	</longdescription>
 	<upstream>
 		<remote-id type="github">pingdotgg/t3code</remote-id>
