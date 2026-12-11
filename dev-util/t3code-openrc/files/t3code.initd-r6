@@ -185,33 +185,50 @@ cleanup_tailscale_serve() {
 			eerror 'Tailscale Serve cleanup failed'; return 1
 		}
 	else
-		timeout 10 tailscale serve "--https=${tailscale_https_port}" off || {
+		timeout 10 tailscale serve "--https=${tailscale_https_port}" --set-path=/ off || {
 			eerror 'Tailscale Serve cleanup failed'; return 1
 		}
 	fi
 }
 
+# start_post runs after supervise-daemon has already started. If any post-start
+# step fails, OpenRC marks the service stopped without running stop(), so stop
+# the supervisor here (and remove any Serve mapping we created) before failing.
+rollback_failed_start() {
+	if [ "${1:-false}" = true ]; then
+		cleanup_tailscale_serve || true
+	fi
+	if command -v default_stop >/dev/null 2>&1; then
+		default_stop || true
+	fi
+	return 1
+}
+
 start_post() {
 	[ "${t3code_tailscale:-false}" != true ] || {
-		proxy_configuration || return 1
-		wait_for server_ready || return 1
+		proxy_configuration || { rollback_failed_start false; return 1; }
+		wait_for server_ready || { rollback_failed_start false; return 1; }
 		if [ -n "${t3code_tailscale_service:-}" ]; then
 			timeout 10 tailscale serve --bg \
 				"--service=${t3code_tailscale_service}" \
 				"--https=${tailscale_https_port}" \
 				"${t3code_tailscale_target}" || {
-				eerror 'Tailscale Serve mapping failed'; return 1
+				eerror 'Tailscale Serve mapping failed'
+				rollback_failed_start false
+				return 1
 			}
 		else
 			timeout 10 tailscale serve --bg \
 				"--https=${tailscale_https_port}" \
 				"${t3code_tailscale_target}" || {
-				eerror 'Tailscale Serve mapping failed'; return 1
+				eerror 'Tailscale Serve mapping failed'
+				rollback_failed_start false
+				return 1
 			}
 		fi
 		if ! mapping=$(timeout 5 tailscale serve status --json); then
 			eerror 'Cannot read back Tailscale Serve mapping'
-			cleanup_tailscale_serve
+			rollback_failed_start true
 			return 1
 		fi
 		if [ -n "${t3code_tailscale_service:-}" ]; then
@@ -225,7 +242,7 @@ start_post() {
 							.value.Handlers["/"].Proxy == $target)' \
 					>/dev/null 2>&1; then
 				eerror 'Tailscale Serve read-back did not match the requested service target'
-				cleanup_tailscale_serve
+				rollback_failed_start true
 				return 1
 			fi
 		else
@@ -238,7 +255,7 @@ start_post() {
 							.value.Handlers["/"].Proxy == $target)' \
 					>/dev/null 2>&1; then
 				eerror 'Tailscale Serve read-back did not match the requested target'
-				cleanup_tailscale_serve
+				rollback_failed_start true
 				return 1
 			fi
 		fi

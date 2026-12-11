@@ -337,6 +337,7 @@ def invoke_hook(adapter, home, sandbox, action="start_pre", config=None, su_stat
         'need() { printf "need %s\\n" "$*"; }\n'
         'use() { printf "use %s\\n" "$*"; }\n'
         'after() { printf "after %s\\n" "$*"; }\n'
+        'default_stop() { printf \'{"command": "default_stop", "args": []}\\n\' >> "$TRACE"; }\n'
         '. "$1"\n'
         '"$2" || exit $?\n'
         'if [ "$2" = start_pre ]; then\n'
@@ -439,7 +440,7 @@ PROXY = {
 }
 
 
-def test_proxy_mapping_has_only_openrc_lifecycle_owner(home, sandbox, hook):
+def test_proxy_mapping_has_only_openrc_lifecycle_owner(home, sandbox, adapter, hook):
     runtime(home)
     state(home)
     pre, events = hook(home, sandbox, config=PROXY)
@@ -463,10 +464,12 @@ def test_proxy_mapping_has_only_openrc_lifecycle_owner(home, sandbox, hook):
     )
     stop, events = hook(home, sandbox, "stop_post", PROXY)
     assert stop.returncode == 0, stop.stderr
-    assert any(
-        e["command"] == "tailscale" and e["args"] == ["serve", "--https=9443", "off"]
-        for e in events
+    expected_off = (
+        ["serve", "--https=9443", "--set-path=/", "off"]
+        if adapter[1].name.endswith("-r6")
+        else ["serve", "--https=9443", "off"]
     )
+    assert any(e["command"] == "tailscale" and e["args"] == expected_off for e in events)
     dependency, _ = hook(home, sandbox, "depend", PROXY)
     assert "need tailscale" in dependency.stdout.splitlines()
 
@@ -799,7 +802,9 @@ def test_r5_tailscale_service_rejects_untagged_node_before_start(home, sandbox, 
 
 
 @pytest.mark.parametrize("adapter", [("-r4", "-r5"), ("-r6", "-r6")], indirect=True)
-def test_r5_node_level_tailscale_allows_untagged_node_and_zero_padded_retries(home, sandbox, hook):
+def test_r5_node_level_tailscale_allows_untagged_node_and_zero_padded_retries(
+    home, sandbox, adapter, hook
+):
     runtime(home)
     state(home)
     config = PROXY | {"SELF_TAGS": "", "t3code_proxy_retries": "01"}
@@ -807,10 +812,12 @@ def test_r5_node_level_tailscale_allows_untagged_node_and_zero_padded_retries(ho
     assert pre.returncode == 0, pre.stderr
     stop, events = hook(home, sandbox, "stop_post", config)
     assert stop.returncode == 0, stop.stderr
-    assert any(
-        e["command"] == "tailscale" and e["args"] == ["serve", "--https=9443", "off"]
-        for e in events
+    expected_off = (
+        ["serve", "--https=9443", "--set-path=/", "off"]
+        if adapter[1].name.endswith("-r6")
+        else ["serve", "--https=9443", "off"]
     )
+    assert any(e["command"] == "tailscale" and e["args"] == expected_off for e in events)
 
 
 @pytest.mark.parametrize("adapter", [("-r4", "-r5"), ("-r6", "-r6")], indirect=True)
@@ -849,12 +856,12 @@ def test_r5_allows_supervisor_overrides_and_requires_localmount(home, sandbox, h
     [
         (
             PROXY | {"SERVE_READBACK_STATUS": "1"},
-            ["serve", "--https=9443", "off"],
+            ["serve", "--https=9443", "--set-path=/", "off"],
             "cannot read back",
         ),
         (
             PROXY | {"SERVE_READBACK_TARGET": "http://127.0.0.1:9999"},
-            ["serve", "--https=9443", "off"],
+            ["serve", "--https=9443", "--set-path=/", "off"],
             "did not match",
         ),
         (
@@ -888,7 +895,18 @@ def test_r6_start_post_cleans_up_when_readback_fails_or_mismatches(
         for i, event in enumerate(events)
         if event["command"] == "tailscale" and event["args"] == cleanup_args
     )
-    assert bg_index < cleanup_index
+    stop_index = next(i for i, event in enumerate(events) if event["command"] == "default_stop")
+    assert bg_index < cleanup_index < stop_index
+
+
+@pytest.mark.parametrize("adapter", [("-r6", "-r6")], indirect=True)
+def test_r6_start_post_stops_supervisor_when_readiness_fails(home, sandbox, hook):
+    runtime(home)
+    state(home)
+    post, events = hook(home, sandbox, "start_post", PROXY | {"CURL_STATUS": "7"})
+    assert post.returncode != 0
+    assert any(e["command"] == "default_stop" for e in events)
+    assert not any(e["command"] == "tailscale" for e in events)
 
 
 @pytest.mark.parametrize("helper", ["-r6"], indirect=True)
