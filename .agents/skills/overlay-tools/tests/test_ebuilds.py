@@ -97,6 +97,23 @@ class TestUpdateEbuildVar:
 
             path.unlink()
 
+    def test_update_value_with_backreferences_is_not_interpreted(self, tmp_path: Path):
+        path = tmp_path / "pkg.ebuild"
+        path.write_text('MY_PV="0.1"\nDESCRIPTION="Test"\n')
+
+        result = update_ebuild_var(path, "MY_PV", r'1.0\1\g<1>\n"quoted"')
+
+        assert result is True
+        content = path.read_text()
+        # Backslashes are escaped for the double-quoted value, and \1 / \g<1>
+        # / \n must not be expanded as regex backreferences by re.sub.
+        assert r'MY_PV="1.0\\1' in content
+        assert r"\g<1>" in content
+        assert '\\"quoted\\"' in content
+        assert "1.0MY_PV=" not in content
+        assert 'DESCRIPTION="Test"' in content
+        assert content.count("\n") == 2
+
     def test_update_nonexistent_var(self):
         with tempfile.NamedTemporaryFile(mode="w", suffix=".ebuild", delete=False) as f:
             f.write("EAPI=8\n")

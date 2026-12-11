@@ -6,6 +6,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
 import httpx
@@ -77,10 +78,18 @@ class GitHubClient:
     def _get_cache_path(self, repo: str, channel: str | None = None) -> Path | None:
         if not self.cache_dir:
             return None
-        key = repo.replace("/", "_")
+        owner, _, name = repo.partition("/")
+
+        def encode(part: str) -> str:
+            # quote() always leaves "_." unescaped; encode them so the "__"
+            # separator and the channel part stay unambiguous (no collisions
+            # like foo/bar.nightly vs foo/bar + "nightly").
+            return quote(part, safe="").replace("_", "%5F").replace(".", "%2E")
+
+        parts = [encode(owner), encode(name)]
         if channel:
-            key = f"{key}.{channel}"
-        return self.cache_dir / f"{key}.json"
+            parts.append(encode(channel))
+        return self.cache_dir / f"{'__'.join(parts)}.json"
 
     def _read_cache(self, repo: str, channel: str | None = None) -> ReleaseInfo | None:
         cache_path = self._get_cache_path(repo, channel)
@@ -221,18 +230,32 @@ class GitHubClient:
     def get_latest_tag(self, repo: str) -> ReleaseInfo | None:
         url = f"{self.API_BASE}/repos/{repo}/tags"
         try:
-            response = self.session.get(url, timeout=10, params={"per_page": 1})
+            # GitHub sorts tags lexicographically (v1.9.0 before v1.10.0),
+            # so fetch a page and select the highest version explicitly.
+            response = self.session.get(url, timeout=10, params={"per_page": 30})
             response.raise_for_status()
             tags = response.json()
             if not tags:
                 return None
 
-            tag = tags[0].get("name", "")
-            return ReleaseInfo(
-                tag=tag,
-                version=normalize_upstream_version(tag),
-                url=f"https://github.com/{repo}/releases/tag/{tag}",
-            )
+            best: ReleaseInfo | None = None
+            for entry in tags:
+                tag = entry.get("name", "")
+                info = ReleaseInfo(
+                    tag=tag,
+                    version=normalize_upstream_version(tag),
+                    url=f"https://github.com/{repo}/releases/tag/{tag}",
+                )
+                if (
+                    best is None
+                    or compare_versions(
+                        upstream_to_gentoo(best.version),
+                        upstream_to_gentoo(info.version),
+                    )
+                    < 0
+                ):
+                    best = info
+            return best
         except (httpx.HTTPError, ValueError):
             return None
 

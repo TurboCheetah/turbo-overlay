@@ -187,7 +187,9 @@ class TestGitHubClientCache:
     def test_read_cache_re_normalizes_tag(self, tmp_path):
         cache_dir = tmp_path / "cache"
         cache_dir.mkdir()
-        cache_path = cache_dir / "example_tool.json"
+        client = GitHubClient(cache_dir=cache_dir)
+        cache_path = client._get_cache_path("example/tool")
+        assert cache_path is not None
         cache_path.write_text(
             json.dumps(
                 {
@@ -198,9 +200,50 @@ class TestGitHubClientCache:
             )
         )
 
-        client = GitHubClient(cache_dir=cache_dir)
         cached = client._read_cache("example/tool")
 
         assert cached is not None
         assert cached.tag == "example-tool-1.2.3"
         assert cached.version == "1.2.3"
+
+    def test_cache_keys_do_not_collide(self, tmp_path):
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir()
+        client = GitHubClient(cache_dir=cache_dir)
+
+        cases = [
+            ("foo/bar.nightly", None, "v1.0.0"),
+            ("foo/bar", "nightly", "v2.0.0"),
+            ("foo_bar/baz", None, "v3.0.0"),
+            ("foo/bar_baz", None, "v4.0.0"),
+        ]
+        for repo, channel, tag in cases:
+            client._write_cache(
+                repo,
+                ReleaseInfo(tag=tag, version=tag.removeprefix("v"), url=""),
+                channel=channel,
+            )
+
+        for repo, channel, tag in cases:
+            cached = client._read_cache(repo, channel=channel)
+            assert cached is not None
+            assert cached.tag == tag
+
+
+class TestGitHubClientLatestTag:
+    def test_selects_highest_version_not_lexicographically_first(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.url.params["per_page"] == "30"
+            # GitHub returns tags lexicographically: v1.9.0 before v1.10.0.
+            return httpx.Response(
+                200,
+                json=[{"name": "v1.9.0"}, {"name": "v1.10.0"}, {"name": "v1.2.0"}],
+            )
+
+        client = GitHubClient()
+        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        info = client.get_latest_tag("foo/bar")
+
+        assert info is not None
+        assert info.tag == "v1.10.0"
+        assert info.version == "1.10.0"

@@ -112,15 +112,67 @@ def normalize_upstream_version(tag: str) -> str:
     return tag.strip()
 
 
+_SUFFIX_ORDER: dict[SuffixType, int] = {
+    "alpha": 0,
+    "beta": 1,
+    "pre": 2,
+    "rc": 3,
+    None: 4,
+    "p": 5,
+}
+
+
+def _compare_parsed_versions(a: GentooVersion, b: GentooVersion) -> int:
+    # PMS 3.3 Algorithm 3.2: numeric components.
+    a_nums = a.base.split(".")
+    b_nums = b.base.split(".")
+    a_first, b_first = int(a_nums[0]), int(b_nums[0])
+    if a_first != b_first:
+        return 1 if a_first > b_first else -1
+    for a_comp, b_comp in zip(a_nums[1:], b_nums[1:], strict=False):
+        # Algorithm 3.3: a leading zero on either side switches to
+        # trailing-zero-stripped string comparison.
+        if a_comp.startswith("0") or b_comp.startswith("0"):
+            a_stripped, b_stripped = a_comp.rstrip("0"), b_comp.rstrip("0")
+            if a_stripped != b_stripped:
+                return 1 if a_stripped > b_stripped else -1
+        else:
+            a_int, b_int = int(a_comp), int(b_comp)
+            if a_int != b_int:
+                return 1 if a_int > b_int else -1
+    if len(a_nums) != len(b_nums):
+        return 1 if len(a_nums) > len(b_nums) else -1
+
+    # Algorithm 3.4: letter ("" sorts before "a").
+    a_letter, b_letter = a.letter or "", b.letter or ""
+    if a_letter != b_letter:
+        return 1 if a_letter > b_letter else -1
+
+    # Algorithms 3.5/3.6: _alpha < _beta < _pre < _rc < (none) < _p.
+    a_suffix = _SUFFIX_ORDER[a.suffix_type]
+    b_suffix = _SUFFIX_ORDER[b.suffix_type]
+    if a_suffix != b_suffix:
+        return 1 if a_suffix > b_suffix else -1
+    a_suffix_num, b_suffix_num = a.suffix_num or 0, b.suffix_num or 0
+    if a_suffix_num != b_suffix_num:
+        return 1 if a_suffix_num > b_suffix_num else -1
+
+    # Algorithm 3.7: revision as integer.
+    a_rev, b_rev = a.revision or 0, b.revision or 0
+    if a_rev != b_rev:
+        return 1 if a_rev > b_rev else -1
+    return 0
+
+
 def compare_versions(a: str, b: str) -> int:
     try:
         gv_a = parse_gentoo_version(a)
         gv_b = parse_gentoo_version(b)
-        pep_a = gv_a.to_pep440()
-        pep_b = gv_b.to_pep440()
     except VersionError:
         pep_a = a
         pep_b = b
+    else:
+        return _compare_parsed_versions(gv_a, gv_b)
 
     try:
         va = pkg_version.parse(pep_a)

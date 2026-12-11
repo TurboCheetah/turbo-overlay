@@ -90,6 +90,26 @@ class TestSelectChannel:
     def test_returns_none_for_empty_ebuild_list(self):
         assert check_updates.select_channel([]) is None
 
+    def test_ignores_live_9999_ebuild(self, tmp_path: Path):
+        pkg_path = tmp_path / "app-misc" / "foo"
+        write_pkg_ebuild(pkg_path / "foo-1.0.0.ebuild", my_pv="1.0.0.stable_00")
+        write_pkg_ebuild(pkg_path / "foo-9999.ebuild", my_pv="9999-nightly.20260101.0101")
+
+        selected = check_updates.select_channel(check_updates.find_ebuilds(pkg_path))
+
+        assert selected is not None
+        channel, ebuild = selected
+        assert channel == "stable"
+        assert ebuild.pv == "1.0.0"
+
+    def test_returns_none_when_only_live_ebuild(self, tmp_path: Path):
+        pkg_path = tmp_path / "app-misc" / "foo"
+        write_pkg_ebuild(pkg_path / "foo-9999.ebuild")
+
+        selected = check_updates.select_channel(check_updates.find_ebuilds(pkg_path))
+
+        assert selected is None
+
 
 def make_overlay(tmp_path: Path) -> Path:
     root = tmp_path / "overlay"

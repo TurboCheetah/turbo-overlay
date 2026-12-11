@@ -49,6 +49,8 @@ def _group_ebuilds_by_channel(ebuilds: list[EbuildName]) -> dict[str | None, Ebu
     """Group ebuilds by channel, returning the latest ebuild per channel."""
     groups: dict[str | None, list[EbuildName]] = {}
     for eb in ebuilds:
+        if "9999" in eb.pv:
+            continue
         vars_ = read_ebuild_vars(eb.path, {"MY_PV"})
         ch = _derive_channel(vars_.get("MY_PV"))
         groups.setdefault(ch, []).append(eb)

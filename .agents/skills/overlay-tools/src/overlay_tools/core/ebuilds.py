@@ -50,14 +50,11 @@ def update_ebuild_var(path: Path, key: str, value: str) -> bool:
     if not pattern.search(content):
         return False
 
-    needs_quote = " " in value or '"' in value or "'" in value or "$" in value
-    if needs_quote:
-        escaped_value = value.replace("\\", "\\\\").replace('"', '\\"')
-        replacement = rf'\1"{escaped_value}"'
-    else:
-        replacement = rf'\1"{value}"'
+    escaped_value = value.replace("\\", "\\\\").replace('"', '\\"')
 
-    new_content = pattern.sub(replacement, content)
+    # Callable replacement: re.sub must not interpret backreferences
+    # (e.g. \1, \n) in the value.
+    new_content = pattern.sub(lambda m: f'{m.group(1)}"{escaped_value}"', content)
     path.write_text(new_content)
     return True
 
