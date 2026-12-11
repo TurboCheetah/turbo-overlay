@@ -18,7 +18,9 @@ S="${WORKDIR}"
 LICENSE="GPL-2"
 SLOT="0"
 KEYWORDS="~amd64"
-RESTRICT="strip"
+REQUIRED_USE="elibc_glibc"
+RESTRICT="mirror strip"
+QA_PREBUILT="usr/bin/losslesscut-bin"
 
 RDEPEND="
 	app-accessibility/at-spi2-core:2
@@ -31,6 +33,8 @@ RDEPEND="
 	net-print/cups
 	sys-apps/dbus
 	sys-fs/fuse:0
+	sys-libs/glibc
+	virtual/udev
 	virtual/zlib
 	x11-libs/cairo
 	x11-libs/gdk-pixbuf:2
@@ -47,27 +51,13 @@ RDEPEND="
 	x11-libs/pango
 "
 
-QA_PREBUILT="usr/bin/losslesscut-bin"
-
 src_install() {
 	# keep this in sync with the Exec value in the desktop file
 	newbin "${DISTDIR}"/${P}.AppImage losslesscut-bin
 
 	domenu "${FILESDIR}"/no.mifi.losslesscut.desktop
-	doicon "${FILESDIR}"/no.mifi.losslesscut.svg
+	doicon -s scalable "${FILESDIR}"/no.mifi.losslesscut.svg
 
 	insinto /usr/share/metainfo
-	newins "${DISTDIR}"/${P}-metainfo.xml no.mifi.losslesscut.appdata.xml
-}
-
-pkg_postinst() {
-	xdg_desktop_database_update
-	xdg_mimeinfo_database_update
-	xdg_icon_cache_update
-}
-
-pkg_postrm() {
-	xdg_desktop_database_update
-	xdg_mimeinfo_database_update
-	xdg_icon_cache_update
+	newins "${DISTDIR}"/${P}-metainfo.xml no.mifi.losslesscut.metainfo.xml
 }
