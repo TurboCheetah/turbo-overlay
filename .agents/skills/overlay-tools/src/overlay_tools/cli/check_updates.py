@@ -49,6 +49,8 @@ def _group_ebuilds_by_channel(ebuilds: list[EbuildName]) -> dict[str | None, Ebu
     """Group ebuilds by channel, returning the latest ebuild per channel."""
     groups: dict[str | None, list[EbuildName]] = {}
     for eb in ebuilds:
+        if "9999" in eb.pv:
+            continue
         vars_ = read_ebuild_vars(eb.path, {"MY_PV"})
         ch = _derive_channel(vars_.get("MY_PV"))
         groups.setdefault(ch, []).append(eb)
@@ -234,6 +236,13 @@ def check_package(
     # channel against upstream.
     selected = select_channel(ebuilds)
     if selected is None:
+        if all("9999" in eb.pv for eb in ebuilds):
+            return build_status(
+                category=category,
+                name=name,
+                current_version="9999",
+                status="unknown",
+            )
         return build_status(
             category=category,
             name=name,
@@ -255,7 +264,8 @@ def filter_packages_by_channel(
     """Filter packages by the channel they would be checked on.
 
     Channel-less packages (no MY_PV channel marker) have channel None: they are
-    dropped by `include` and kept by `exclude`.
+    dropped by `include` and kept by `exclude`. Live-only packages (no non-live
+    ebuilds) are omitted.
     """
     include_set = set(include or ())
     exclude_set = set(exclude or ())
@@ -265,7 +275,9 @@ def filter_packages_by_channel(
     kept: list[PackageRef] = []
     for pkg in packages:
         selected = select_channel(find_ebuilds(pkg.path))
-        channel = selected[0] if selected else None
+        if selected is None:
+            continue
+        channel = selected[0]
         if include_set and channel not in include_set:
             continue
         if channel in exclude_set:
@@ -353,6 +365,8 @@ def main(argv: list[str] | None = None) -> int:
     for pkg in packages:
         if pkg.atom in exclusions:
             print(f"Skipping {pkg.atom}: {exclusions[pkg.atom]}", file=sys.stderr)
+        elif not any("9999" not in eb.pv for eb in find_ebuilds(pkg.path)):
+            print(f"Skipping {pkg.atom}: live-only package (9999)", file=sys.stderr)
         else:
             eligible_packages.append(pkg)
     packages = eligible_packages

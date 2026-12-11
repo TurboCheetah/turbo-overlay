@@ -6,18 +6,41 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
 import httpx
+from packaging import version as pkg_version
 
 from overlay_tools.core.versions import (
+    GENTOO_VERSION_RE,
     compare_versions,
     normalize_upstream_version,
     upstream_to_gentoo,
 )
 
 GITHUB_REPO_RE = re.compile(r"github\.com/([^/]+/[^/]+)")
+NEXT_LINK_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
 CACHE_TTL_SECONDS = 1800
+MAX_TAG_PAGES = 20
+
+
+def _is_version_candidate(gentoo_version: str) -> bool:
+    """Return True if a normalized version string looks like a real version."""
+    if GENTOO_VERSION_RE.match(gentoo_version):
+        return True
+    try:
+        pkg_version.parse(gentoo_version)
+    except (pkg_version.InvalidVersion, ValueError):
+        return False
+    return True
+
+
+def _next_link_url(link_header: str | None) -> str | None:
+    if not link_header:
+        return None
+    match = NEXT_LINK_RE.search(link_header)
+    return match.group(1) if match else None
 
 
 @dataclass
@@ -77,10 +100,18 @@ class GitHubClient:
     def _get_cache_path(self, repo: str, channel: str | None = None) -> Path | None:
         if not self.cache_dir:
             return None
-        key = repo.replace("/", "_")
+        owner, _, name = repo.partition("/")
+
+        def encode(part: str) -> str:
+            # quote() always leaves "_." unescaped; encode them so the "__"
+            # separator and the channel part stay unambiguous (no collisions
+            # like foo/bar.nightly vs foo/bar + "nightly").
+            return quote(part, safe="").replace("_", "%5F").replace(".", "%2E")
+
+        parts = [encode(owner), encode(name)]
         if channel:
-            key = f"{key}.{channel}"
-        return self.cache_dir / f"{key}.json"
+            parts.append(encode(channel))
+        return self.cache_dir / f"{'__'.join(parts)}.json"
 
     def _read_cache(self, repo: str, channel: str | None = None) -> ReleaseInfo | None:
         cache_path = self._get_cache_path(repo, channel)
@@ -219,20 +250,40 @@ class GitHubClient:
             raise GitHubAPIError(f"Invalid JSON response for {repo}: {e}") from e
 
     def get_latest_tag(self, repo: str) -> ReleaseInfo | None:
-        url = f"{self.API_BASE}/repos/{repo}/tags"
+        next_url: str | None = f"{self.API_BASE}/repos/{repo}/tags"
+        params: dict[str, int] | None = {"per_page": 100}
+        best: ReleaseInfo | None = None
+        best_gentoo: str | None = None
         try:
-            response = self.session.get(url, timeout=10, params={"per_page": 1})
-            response.raise_for_status()
-            tags = response.json()
-            if not tags:
-                return None
+            # GitHub sorts tags lexicographically (v1.9.0 before v1.10.0), so
+            # follow Link rel="next" pages and select the highest version tag.
+            for _ in range(MAX_TAG_PAGES):
+                if not next_url:
+                    break
+                response = self.session.get(next_url, timeout=10, params=params)
+                params = None
+                response.raise_for_status()
+                tags = response.json()
+                if not isinstance(tags, list) or not tags:
+                    break
 
-            tag = tags[0].get("name", "")
-            return ReleaseInfo(
-                tag=tag,
-                version=normalize_upstream_version(tag),
-                url=f"https://github.com/{repo}/releases/tag/{tag}",
-            )
+                for entry in tags:
+                    tag = entry.get("name", "")
+                    version = normalize_upstream_version(tag)
+                    gentoo = upstream_to_gentoo(version)
+                    if not _is_version_candidate(gentoo):
+                        continue
+                    info = ReleaseInfo(
+                        tag=tag,
+                        version=version,
+                        url=f"https://github.com/{repo}/releases/tag/{tag}",
+                    )
+                    if best_gentoo is None or compare_versions(best_gentoo, gentoo) < 0:
+                        best = info
+                        best_gentoo = gentoo
+
+                next_url = _next_link_url(response.headers.get("Link"))
+            return best
         except (httpx.HTTPError, ValueError):
             return None
 

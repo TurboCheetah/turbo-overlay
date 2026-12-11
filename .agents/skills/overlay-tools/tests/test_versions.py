@@ -105,6 +105,64 @@ class TestCompareVersions:
         assert compare_versions("bar", "foo") == -1
         assert compare_versions("foo", "foo") == 0
 
+    def test_revision_compared_as_integer(self):
+        # PMS 3.3 Alg. 3.7: -r10 > -r2 (PEP 440 local segments sorted
+        # "r10" < "r2" lexicographically).
+        assert compare_versions("1.0-r10", "1.0-r2") == 1
+        assert compare_versions("1.0-r2", "1.0-r10") == -1
+        assert compare_versions("1.0", "1.0-r0") == 0
+        assert compare_versions("1.0-r1", "1.0") == 1
+
+    def test_suffix_ordering(self):
+        # PMS 3.3: _alpha < _beta < _pre < _rc < (none) < _p.
+        assert compare_versions("1.0_pre1", "1.0_alpha1") == 1
+        assert compare_versions("1.0_alpha1", "1.0_beta1") == -1
+        assert compare_versions("1.0_beta1", "1.0_pre1") == -1
+        assert compare_versions("1.0_pre1", "1.0_rc1") == -1
+        assert compare_versions("1.0_rc1", "1.0") == -1
+        assert compare_versions("1.0", "1.0_p1") == -1
+        assert compare_versions("1.0_alpha2", "1.0_alpha1") == 1
+        assert compare_versions("1.0_rc", "1.0_rc0") == 0
+
+    def test_letter_compared_before_suffix_and_revision(self):
+        assert compare_versions("1.0-r1", "1.0_p1") == -1
+        assert compare_versions("1.0_p1", "1.0a") == -1
+        assert compare_versions("1.0a", "1.0a-r1") == -1
+        assert compare_versions("1.0a-r1", "1.0b") == -1
+        assert compare_versions("1.0", "1.0a") == -1
+
+    def test_numeric_components_leading_zero_and_length(self):
+        # PMS Alg. 3.2: shorter numeric list sorts first.
+        assert compare_versions("1.0", "1.0.0") == -1
+        assert compare_versions("1.0.0", "1.0") == 1
+        # PMS Alg. 3.3: leading zero -> strip trailing zeros, string compare.
+        assert compare_versions("1.010", "1.09") == -1
+        assert compare_versions("1.0.2", "1.000.2") == 0
+        assert compare_versions("1.9", "1.10") == -1
+
+    def test_multi_suffix_pms_ordering(self):
+        # PMS 3.3 Algorithms 3.5/3.6: 1.0_alpha < 1.0_alpha_p2 < 1.0_alpha1_pre1 < 1.0_alpha1 < 1.0
+        ordered = [
+            "1.0_alpha",
+            "1.0_alpha_p2",
+            "1.0_alpha1_pre1",
+            "1.0_alpha1",
+            "1.0_alpha1_p1",
+            "1.0",
+        ]
+        for i, left in enumerate(ordered):
+            for right in ordered[i + 1 :]:
+                assert compare_versions(left, right) == -1
+                assert compare_versions(right, left) == 1
+        assert str(parse_gentoo_version("1.0_alpha_p2")) == "1.0_alpha_p2"
+
+    def test_oversized_digit_components_do_not_raise(self):
+        big1 = "1" + "0" * 5000
+        big2 = "1" + "0" * 4999 + "1"
+        assert compare_versions(f"{big1}.1", f"{big2}.1") == -1
+        assert compare_versions(f"1.{big1}", f"1.{big2}") == -1
+        assert compare_versions(f"1.0-r{big1}", f"1.0-r{big2}") == -1
+
 
 class TestNormalizeUpstreamVersion:
     def test_strips_v_prefix(self):

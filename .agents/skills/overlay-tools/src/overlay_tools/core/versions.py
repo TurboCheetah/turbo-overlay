@@ -10,11 +10,13 @@ from overlay_tools.core.errors import VersionError
 
 SuffixType = Literal["alpha", "beta", "pre", "rc", "p"] | None
 
+GENTOO_SUFFIX_RE = re.compile(r"_(?P<type>alpha|beta|pre|rc|p)(?P<num>\d+)?")
+
 GENTOO_VERSION_RE = re.compile(
     r"^"
     r"(?P<base>\d+(?:\.\d+)*)"
     r"(?P<letter>[a-z])?"
-    r"(?:_(?P<suffix>alpha|beta|pre|rc|p)(?P<suffix_num>\d+)?)?"
+    r"(?P<suffixes>(?:_(?:alpha|beta|pre|rc|p)\d*)*)"
     r"(?:-r(?P<revision>\d+))?"
     r"$"
 )
@@ -33,12 +35,18 @@ class GentooVersion:
     suffix_type: SuffixType = None
     suffix_num: int | None = None
     revision: int | None = None
+    suffixes: tuple[tuple[str, str | None], ...] = ()
 
     def __str__(self) -> str:
         s = self.base
         if self.letter:
             s += self.letter
-        if self.suffix_type:
+        if self.suffixes:
+            for stype, snum in self.suffixes:
+                s += f"_{stype}"
+                if snum is not None:
+                    s += snum
+        elif self.suffix_type:
             s += f"_{self.suffix_type}"
             if self.suffix_num is not None:
                 s += str(self.suffix_num)
@@ -67,18 +75,27 @@ class GentooVersion:
         return s
 
 
+def _parse_suffixes(raw_suffixes: str) -> tuple[tuple[str, str | None], ...]:
+    if not raw_suffixes:
+        return ()
+    return tuple((m.group("type"), m.group("num")) for m in GENTOO_SUFFIX_RE.finditer(raw_suffixes))
+
+
 def parse_gentoo_version(v: str) -> GentooVersion:
     match = GENTOO_VERSION_RE.match(v)
     if not match:
         raise VersionError(f"Invalid Gentoo version format: {v}")
 
-    suffix = match.group("suffix")
+    suffixes = _parse_suffixes(match.group("suffixes") or "")
+    first_type = cast(SuffixType, suffixes[0][0]) if suffixes else None
+    first_num = int(suffixes[0][1]) if suffixes and suffixes[0][1] is not None else None
     return GentooVersion(
         base=match.group("base"),
         letter=match.group("letter"),
-        suffix_type=cast(SuffixType, suffix) if suffix else None,
-        suffix_num=int(match.group("suffix_num")) if match.group("suffix_num") else None,
+        suffix_type=first_type,
+        suffix_num=first_num,
         revision=int(match.group("revision")) if match.group("revision") else None,
+        suffixes=suffixes,
     )
 
 
@@ -112,25 +129,87 @@ def normalize_upstream_version(tag: str) -> str:
     return tag.strip()
 
 
+_SUFFIX_ORDER: dict[str, int] = {
+    "alpha": 0,
+    "beta": 1,
+    "pre": 2,
+    "rc": 3,
+    "p": 4,
+}
+
+
+def _compare_numeric_str(a: str, b: str) -> int:
+    """Compare non-negative ASCII digit strings using unbounded integer semantics."""
+    a_norm = a.lstrip("0") or "0"
+    b_norm = b.lstrip("0") or "0"
+    if len(a_norm) != len(b_norm):
+        return 1 if len(a_norm) > len(b_norm) else -1
+    if a_norm != b_norm:
+        return 1 if a_norm > b_norm else -1
+    return 0
+
+
+def _compare_pms_matches(ma: re.Match[str], mb: re.Match[str]) -> int:
+    # PMS 3.3 Algorithm 3.2: numeric components (unbounded integers).
+    a_nums = ma.group("base").split(".")
+    b_nums = mb.group("base").split(".")
+    first_cmp = _compare_numeric_str(a_nums[0], b_nums[0])
+    if first_cmp != 0:
+        return first_cmp
+    for a_comp, b_comp in zip(a_nums[1:], b_nums[1:], strict=False):
+        # Algorithm 3.3: a leading zero on either side switches to
+        # trailing-zero-stripped string comparison.
+        if a_comp.startswith("0") or b_comp.startswith("0"):
+            a_stripped, b_stripped = a_comp.rstrip("0"), b_comp.rstrip("0")
+            if a_stripped != b_stripped:
+                return 1 if a_stripped > b_stripped else -1
+        else:
+            comp_cmp = _compare_numeric_str(a_comp, b_comp)
+            if comp_cmp != 0:
+                return comp_cmp
+    if len(a_nums) != len(b_nums):
+        return 1 if len(a_nums) > len(b_nums) else -1
+
+    # Algorithm 3.4: letter ("" sorts before "a").
+    a_letter, b_letter = ma.group("letter") or "", mb.group("letter") or ""
+    if a_letter != b_letter:
+        return 1 if a_letter > b_letter else -1
+
+    # Algorithms 3.5/3.6: compare full suffix sequence.
+    a_suffixes = _parse_suffixes(ma.group("suffixes") or "")
+    b_suffixes = _parse_suffixes(mb.group("suffixes") or "")
+    for (a_type, a_num), (b_type, b_num) in zip(a_suffixes, b_suffixes, strict=False):
+        if a_type != b_type:
+            return 1 if _SUFFIX_ORDER[a_type] > _SUFFIX_ORDER[b_type] else -1
+        num_cmp = _compare_numeric_str(a_num or "0", b_num or "0")
+        if num_cmp != 0:
+            return num_cmp
+    if len(a_suffixes) != len(b_suffixes):
+        if len(a_suffixes) > len(b_suffixes):
+            next_type = a_suffixes[len(b_suffixes)][0]
+            return 1 if next_type == "p" else -1
+        next_type = b_suffixes[len(a_suffixes)][0]
+        return -1 if next_type == "p" else 1
+
+    # Algorithm 3.7: revision as unbounded integer.
+    return _compare_numeric_str(ma.group("revision") or "0", mb.group("revision") or "0")
+
+
 def compare_versions(a: str, b: str) -> int:
-    try:
-        gv_a = parse_gentoo_version(a)
-        gv_b = parse_gentoo_version(b)
-        pep_a = gv_a.to_pep440()
-        pep_b = gv_b.to_pep440()
-    except VersionError:
-        pep_a = a
-        pep_b = b
+    ma = GENTOO_VERSION_RE.match(a)
+    mb = GENTOO_VERSION_RE.match(b)
+    if ma and mb:
+        return _compare_pms_matches(ma, mb)
 
     try:
-        va = pkg_version.parse(pep_a)
-        vb = pkg_version.parse(pep_b)
+        va = pkg_version.parse(a)
+        vb = pkg_version.parse(b)
         if va > vb:
             return 1
         elif va < vb:
             return -1
         return 0
-    except pkg_version.InvalidVersion:
+    except (pkg_version.InvalidVersion, ValueError):
         if a > b:
             return 1
         elif a < b:
