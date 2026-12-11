@@ -1237,3 +1237,67 @@ class TestPrGuardrails:
         assert git("rev-parse", "update/cat-pkg") != git("rev-parse", "master")
         assert git("show", "update/cat-pkg:cat/pkg/pkg-1.3.0.ebuild") == "EAPI=8"
         assert not (pkg / "pkg-1.3.0.ebuild").exists()
+
+    def test_failed_pr_run_from_feature_branch_still_cleans_up(self, monkeypatch, tmp_path: Path):
+        checkout, pkg = make_pr_repo(tmp_path)
+
+        def git(*args: str) -> str:
+            return run(
+                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        git("checkout", "-b", "update/cat-pkg")
+
+        def failing_manifest(path: Path) -> None:
+            (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
+            raise RuntimeError("manifest boom")
+
+        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", failing_manifest)
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.run_egencache_update", lambda *args, **kwargs: None
+        )
+
+        assert main(["--pr", "--version", "1.3.0", str(pkg)]) == 1
+
+        assert git("branch", "--show-current") == "update/cat-pkg"
+        assert not (pkg / "pkg-1.3.0.ebuild").exists()
+        assert (pkg / "pkg-1.0.0.ebuild").exists()
+        assert (pkg / "Manifest").read_text(encoding="utf-8") == "original\n"
+        assert git("status", "--porcelain") == ""
+
+    def test_interrupted_pr_run_cleans_up_before_returning_to_original_branch(
+        self, monkeypatch, tmp_path: Path
+    ):
+        checkout, pkg = make_pr_repo(tmp_path)
+
+        def git(*args: str) -> str:
+            return run(
+                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        def interrupted_manifest(path: Path) -> None:
+            (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
+            raise KeyboardInterrupt()
+
+        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.run_ebuild_manifest", interrupted_manifest
+        )
+
+        with pytest.raises(KeyboardInterrupt):
+            main(["--pr", "--version", "1.3.0", str(pkg)])
+
+        assert git("branch", "--show-current") == "master"
+        assert not (pkg / "pkg-1.3.0.ebuild").exists()
+        assert (pkg / "pkg-1.0.0.ebuild").exists()
+        assert (pkg / "Manifest").read_text(encoding="utf-8") == "original\n"
+        assert git("status", "--porcelain") == ""

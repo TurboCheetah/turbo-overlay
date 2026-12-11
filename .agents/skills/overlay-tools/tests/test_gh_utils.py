@@ -170,6 +170,30 @@ class TestGhFindOpenUpdatePrForPackage:
             )
             assert result is None
 
+    def test_ignores_digit_prefixed_sibling_package_name(self, tmp_path):
+        with (
+            patch("shutil.which", return_value="/usr/bin/gh"),
+            patch("overlay_tools.core.gh_utils.run") as mock_run,
+        ):
+            mock_run.return_value = MagicMock(
+                stdout=json.dumps(
+                    [
+                        {
+                            "number": 44,
+                            "url": "https://github.com/owner/repo/pull/44",
+                            "state": "OPEN",
+                            "headRefName": "update/dev-util-t3code-2fa",
+                            "baseRefName": "master",
+                            "updatedAt": "2025-01-13T12:00:00Z",
+                        }
+                    ]
+                )
+            )
+            result = gh_find_open_update_pr_for_package(
+                tmp_path, category="dev-util", name="t3code"
+            )
+            assert result is None
+
     def test_prefix_collision_does_not_hijack_more_recent_pr(self, tmp_path):
         with (
             patch("shutil.which", return_value="/usr/bin/gh"),

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,6 +9,13 @@ from subprocess import CalledProcessError
 
 from overlay_tools.core.errors import ExternalToolMissingError
 from overlay_tools.core.subprocess_utils import run
+
+# Matches legacy version-suffixed update branches like 1.2.3, 1-0-1, 1.2.3_p1,
+# 0.0.46_pre202610052676, or 1.2.3-r1, without matching sibling package names
+# whose suffix happens to start with a digit (e.g. update/dev-util-t3code-2fa).
+LEGACY_VERSION_SUFFIX_RE = re.compile(
+    r"^\d+(?:[.-]\d+)*[a-z]?(?:_(?:alpha|beta|pre|rc|p)\d*)*(?:-r\d+)?$"
+)
 
 
 @dataclass(frozen=True)
@@ -125,14 +133,15 @@ def gh_find_open_update_pr_for_package(
             # Check if branch matches our pattern
             # Exact match: update/category-name
             # Prefix match: update/category-name-* (legacy version-specific).
-            # The suffix must start with a digit (a version) so that e.g.
-            # update/dev-util-t3code-bin does not match dev-util/t3code.
+            # The suffix must be version-shaped so that sibling package names
+            # (e.g. update/dev-util-t3code-bin or update/dev-util-t3code-2fa)
+            # do not match dev-util/t3code.
             suffix = (
                 head_ref[len(branch_prefix) + 1 :]
                 if head_ref.startswith(f"{branch_prefix}-")
                 else ""
             )
-            if head_ref == branch_prefix or suffix[:1].isdigit():
+            if head_ref == branch_prefix or bool(LEGACY_VERSION_SUFFIX_RE.fullmatch(suffix)):
                 # If base filter specified, check it
                 if base and base_ref != base:
                     continue

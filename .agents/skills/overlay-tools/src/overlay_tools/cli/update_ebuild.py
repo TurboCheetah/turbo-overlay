@@ -770,8 +770,8 @@ def main(argv: list[str] | None = None) -> int:
     existing_pr_ref = None
     plan_ref = None
     switched_branch = False
+    changes_applied = False
     commit_completed = False
-    has_error = False
 
     try:
         tree_paths = None
@@ -817,6 +817,7 @@ def main(argv: list[str] | None = None) -> int:
                 head = run(["git", "rev-parse", "HEAD"], cwd=context.repo_root).stdout.strip()
                 if head != plan_ref:
                     raise RuntimeError(f"{feature_branch} changed while preparing the PR update")
+        changes_applied = True
         applied_changes = apply_ebuild_update(log, args, plan)
         refreshed_artifacts = update_manifest_and_cache(log, args, plan)
 
@@ -859,13 +860,12 @@ def main(argv: list[str] | None = None) -> int:
             log.success("Done!")
         return result
     except (CalledProcessError, OSError, OverlayToolsError, RuntimeError, ValueError) as exc:
-        has_error = True
         log.error(str(exc))
         return 1
     finally:
+        if args.pr and changes_applied and not commit_completed:
+            discard_partial_pr_changes(log, plan)
         if switched_branch and plan.context.original_branch:
-            if args.pr and has_error and not commit_completed:
-                discard_partial_pr_changes(log, plan)
             try:
                 log.step("branch", f"return to {plan.context.original_branch}")
                 git_checkout_branch(plan.context.original_branch, plan.context.repo_root)
