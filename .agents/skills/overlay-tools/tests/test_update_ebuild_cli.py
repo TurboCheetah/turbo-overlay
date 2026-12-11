@@ -1129,12 +1129,17 @@ class TestPrGuardrails:
         assert result == 0
         assert checkout_calls == []
 
-    def test_discard_partial_pr_changes_resets_and_cleans_scoped_paths(
+    def test_discard_partial_pr_changes_removes_only_new_update_files(
         self, monkeypatch, tmp_path: Path
     ):
         context = make_context(tmp_path)
         plan = build_update_plan(context, "0.0.11", keep_old=False)
         plan.new_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        preexisting_note = plan.context.pkg_path / "work-notes.txt"
+        preexisting_note.write_text("keep me\n", encoding="utf-8")
+        preexisting_paths = {preexisting_note, plan.context.latest.path}
+        plan.new_path.write_text("EAPI=8\n", encoding="utf-8")
+        plan.new_cache_path.write_text("new cache\n", encoding="utf-8")
         calls: list[tuple[list[str], Path | None]] = []
 
         class Log(Logger):
@@ -1148,22 +1153,12 @@ class TestPrGuardrails:
             ),
         )
 
-        discard_partial_pr_changes(Log(), plan)
+        assert discard_partial_pr_changes(Log(), plan, preexisting_paths=preexisting_paths) is True
 
-        assert calls == [
-            (["git", "reset", "--hard", "HEAD"], tmp_path),
-            (
-                [
-                    "git",
-                    "clean",
-                    "-fd",
-                    "--",
-                    str(Path("dev-util") / "t3code-bin"),
-                    str(Path("metadata") / "md5-cache" / "dev-util"),
-                ],
-                tmp_path,
-            ),
-        ]
+        assert calls == [(["git", "reset", "--hard", "HEAD"], tmp_path)]
+        assert not plan.new_path.exists()
+        assert not plan.new_cache_path.exists()
+        assert preexisting_note.read_text(encoding="utf-8") == "keep me\n"
 
     def test_failed_pr_run_leaves_original_branch_clean(self, monkeypatch, tmp_path: Path):
         checkout, pkg = make_pr_repo(tmp_path)
@@ -1301,3 +1296,68 @@ class TestPrGuardrails:
         assert (pkg / "pkg-1.0.0.ebuild").exists()
         assert (pkg / "Manifest").read_text(encoding="utf-8") == "original\n"
         assert git("status", "--porcelain") == ""
+
+    def test_failed_pr_run_preserves_preexisting_untracked_files_in_pkg_dir(
+        self, monkeypatch, tmp_path: Path
+    ):
+        checkout, pkg = make_pr_repo(tmp_path)
+
+        def git(*args: str) -> str:
+            return run(
+                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        git("config", "status.showUntrackedFiles", "no")
+        work_notes = pkg / "work-notes.txt"
+        work_notes.write_text("local notes\n", encoding="utf-8")
+
+        def failing_manifest(path: Path) -> None:
+            (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
+            raise RuntimeError("manifest boom")
+
+        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", failing_manifest)
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.run_egencache_update", lambda *args, **kwargs: None
+        )
+
+        assert main(["--pr", "--version", "1.3.0", str(pkg)]) == 1
+
+        assert git("branch", "--show-current") == "master"
+        assert work_notes.read_text(encoding="utf-8") == "local notes\n"
+        assert not (pkg / "pkg-1.3.0.ebuild").exists()
+        assert (pkg / "Manifest").read_text(encoding="utf-8") == "original\n"
+
+    def test_failed_pr_rollback_does_not_checkout_original_branch(
+        self, monkeypatch, tmp_path: Path
+    ):
+        checkout, pkg = make_pr_repo(tmp_path)
+
+        def git(*args: str) -> str:
+            return run(
+                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+            ).stdout.strip()
+
+        def failing_manifest(path: Path) -> None:
+            (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
+            raise RuntimeError("manifest boom")
+
+        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+            lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", failing_manifest)
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.discard_partial_pr_changes",
+            lambda *args, **kwargs: False,
+        )
+
+        assert main(["--pr", "--version", "1.3.0", str(pkg)]) == 1
+
+        # Staying on the feature branch keeps partial changes off master.
+        assert git("branch", "--show-current") == "update/cat-pkg"

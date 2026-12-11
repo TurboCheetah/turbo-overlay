@@ -698,33 +698,63 @@ def create_or_update_pr(
         return 1
 
 
-def discard_partial_pr_changes(log: Logger, plan: UpdatePlan) -> None:
+def _is_package_cache_file(cache_path: Path, package_name: str) -> bool:
+    try:
+        return parse_ebuild_filename(f"{cache_path.name}.ebuild").pn == package_name
+    except EbuildParseError:
+        return False
+
+
+def _snapshot_update_dirs(plan: UpdatePlan) -> set[Path]:
+    """Record existing paths in package and cache dirs before applying updates."""
+    existing: set[Path] = set()
+    if plan.context.pkg_path.exists():
+        existing.update(plan.context.pkg_path.iterdir())
+    cache_dir = plan.context.repo_root / "metadata" / "md5-cache" / plan.context.category
+    if cache_dir.exists():
+        existing.update(cache_dir.iterdir())
+    return existing
+
+
+def discard_partial_pr_changes(
+    log: Logger,
+    plan: UpdatePlan,
+    *,
+    preexisting_paths: set[Path] | None = None,
+) -> bool:
     """Discard uncommitted changes made on the feature branch after a --pr failure.
 
-    --pr requires a clean working tree before switching branches, so any
-    tracked modifications/deletions and untracked files under the package
-    and cache directories at this point were created by this run. Restoring
-    them here keeps partial changes (new ebuild, Manifest, dropped ebuilds)
-    from bleeding onto the original branch when it is checked back out.
+    Restores tracked files via `git reset --hard HEAD` and removes only
+    update-owned untracked files created by this run, preserving any
+    pre-existing local files (even if ignored or hidden by git config).
+    Returns True if cleanup succeeded, False otherwise.
     """
     repo_root = plan.context.repo_root
-
-    def repo_relative(path: Path) -> str:
-        try:
-            return str(path.relative_to(repo_root))
-        except ValueError:
-            return str(path)
-
     cache_dir = repo_root / "metadata" / "md5-cache" / plan.context.category
-    clean_paths = [repo_relative(plan.context.pkg_path)]
-    if cache_dir.exists():
-        clean_paths.append(repo_relative(cache_dir))
+
+    candidates: list[Path] = [plan.new_path, plan.new_cache_path]
+    if preexisting_paths is not None:
+        candidates.append(plan.context.pkg_path / "Manifest")
+        if cache_dir.exists():
+            for cache_path in sorted(cache_dir.glob(f"{plan.context.name}-*")):
+                if _is_package_cache_file(cache_path, plan.context.name):
+                    candidates.append(cache_path)
 
     try:
         run(["git", "reset", "--hard", "HEAD"], cwd=repo_root)
-        run(["git", "clean", "-fd", "--", *clean_paths], cwd=repo_root)
+        seen: set[Path] = set()
+        for path in candidates:
+            if path in seen:
+                continue
+            seen.add(path)
+            if preexisting_paths is not None and path in preexisting_paths:
+                continue
+            if path.is_file() or path.is_symlink():
+                path.unlink()
     except (CalledProcessError, OSError, ValueError) as exc:
         log.warning(f"Failed to discard partial PR changes: {exc}")
+        return False
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -771,6 +801,7 @@ def main(argv: list[str] | None = None) -> int:
     plan_ref = None
     switched_branch = False
     changes_applied = False
+    preexisting_paths: set[Path] | None = None
     commit_completed = False
 
     try:
@@ -817,6 +848,8 @@ def main(argv: list[str] | None = None) -> int:
                 head = run(["git", "rev-parse", "HEAD"], cwd=context.repo_root).stdout.strip()
                 if head != plan_ref:
                     raise RuntimeError(f"{feature_branch} changed while preparing the PR update")
+        if args.pr:
+            preexisting_paths = _snapshot_update_dirs(plan)
         changes_applied = True
         applied_changes = apply_ebuild_update(log, args, plan)
         refreshed_artifacts = update_manifest_and_cache(log, args, plan)
@@ -863,17 +896,24 @@ def main(argv: list[str] | None = None) -> int:
         log.error(str(exc))
         return 1
     finally:
+        cleanup_ok = True
         if args.pr and changes_applied and not commit_completed:
-            discard_partial_pr_changes(log, plan)
+            cleanup_ok = discard_partial_pr_changes(log, plan, preexisting_paths=preexisting_paths)
         if switched_branch and plan.context.original_branch:
-            try:
-                log.step("branch", f"return to {plan.context.original_branch}")
-                git_checkout_branch(plan.context.original_branch, plan.context.repo_root)
-            except (CalledProcessError, OSError) as exc:
-                log.error(
-                    "Failed to return to branch "
-                    f"{plan.context.original_branch}: {format_git_error(exc)}"
+            if not cleanup_ok:
+                log.warning(
+                    "Skipping return to "
+                    f"{plan.context.original_branch} because partial PR cleanup failed"
                 )
+            else:
+                try:
+                    log.step("branch", f"return to {plan.context.original_branch}")
+                    git_checkout_branch(plan.context.original_branch, plan.context.repo_root)
+                except (CalledProcessError, OSError) as exc:
+                    log.error(
+                        "Failed to return to branch "
+                        f"{plan.context.original_branch}: {format_git_error(exc)}"
+                    )
 
 
 if __name__ == "__main__":
