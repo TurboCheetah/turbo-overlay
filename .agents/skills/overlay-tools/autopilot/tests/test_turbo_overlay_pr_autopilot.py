@@ -62,6 +62,11 @@ def fixture(
     head_change_after_polls=None,
     draft_after_polls=None,
     state_after_polls=None,
+    base_ref_after_polls=None,
+    base_repo_after_polls=None,
+    head_repo_after_polls=None,
+    author_after_polls=None,
+    null_status_check_rollup=False,
     review_bodies=None,
     cubic_runs=None,
     pr_commits=None,
@@ -79,6 +84,20 @@ def fixture(
         calls["pulls"] += 1
         merged = {**pr}
         merged["mergeable"] = None if calls["pulls"] <= transient_none_polls else mergeable
+        if base_ref_after_polls is not None and calls["pulls"] > base_ref_after_polls:
+            merged["base"] = {**merged["base"], "ref": base_ref_after_polls}
+        if base_repo_after_polls is not None and calls["pulls"] > base_repo_after_polls:
+            merged["base"] = {
+                **merged["base"],
+                "repo": {"full_name": base_repo_after_polls},
+            }
+        if head_repo_after_polls is not None and calls["pulls"] > head_repo_after_polls:
+            merged["head"] = {
+                **merged["head"],
+                "repo": {"full_name": head_repo_after_polls},
+            }
+        if author_after_polls is not None and calls["pulls"] > author_after_polls:
+            merged["user"] = {"login": author_after_polls}
         if head_change_after_polls is not None and calls["pulls"] > head_change_after_polls:
             merged["head"] = {"sha": "b" * 40, "repo": {"full_name": head_repo}}
         if draft_after_polls is not None and calls["pulls"] > draft_after_polls:
@@ -109,7 +128,9 @@ def fixture(
     ]
     details = {
         "reviewDecision": review_decision,
-        "statusCheckRollup": [] if no_repo_workflow else checks,
+        "statusCheckRollup": (
+            None if null_status_check_rollup else ([] if no_repo_workflow else checks)
+        ),
     }
     reviews = [
         {
@@ -384,13 +405,29 @@ class MergeGateTests(unittest.TestCase):
         ]
         self.assertTrue(any("changes requested" in r for r in self.check(human_reviews=reviews)))
 
-    def test_approval_or_dismissal_clears_changes_request(self):
-        for later in ("APPROVED", "DISMISSED"):
-            reviews = [
-                ({"login": "TurboCheetah"}, "b" * 40, "CHANGES_REQUESTED"),
-                ({"login": "TurboCheetah"}, SHA, later),
-            ]
-            self.assertEqual(self.check(human_reviews=reviews), [], later)
+    def test_approval_clears_changes_request(self):
+        reviews = [
+            ({"login": "TurboCheetah"}, "b" * 40, "CHANGES_REQUESTED"),
+            ({"login": "TurboCheetah"}, SHA, "APPROVED"),
+        ]
+        self.assertEqual(self.check(human_reviews=reviews), [])
+
+    def test_dismissed_later_review_does_not_clear_earlier_changes_request(self):
+        # Each review object carries its own state: the second review (whether
+        # it was a repeat CHANGES_REQUESTED or an APPROVED) is DISMISSED, but
+        # the first review is still in CHANGES_REQUESTED state, so the block
+        # must survive.
+        reviews = [
+            ({"login": "TurboCheetah"}, "b" * 40, "CHANGES_REQUESTED"),
+            ({"login": "TurboCheetah"}, SHA, "DISMISSED"),
+        ]
+        self.assertTrue(any("changes requested" in r for r in self.check(human_reviews=reviews)))
+
+    def test_dismissed_changes_request_itself_does_not_block(self):
+        # Dismissing the CHANGES_REQUESTED review itself flips that object's
+        # state to DISMISSED, so no earlier active request remains.
+        reviews = [({"login": "TurboCheetah"}, "b" * 40, "DISMISSED")]
+        self.assertEqual(self.check(human_reviews=reviews), [])
 
     def test_deleted_reviewer_does_not_crash(self):
         self.assertEqual(self.check(human_reviews=[(None, SHA, "COMMENTED")]), [])
@@ -469,6 +506,64 @@ class MergeGateTests(unittest.TestCase):
         ):
             reasons = gate.inspect(102, SHA)[0]
         self.assertTrue(any("closed or draft" in r for r in reasons))
+
+    def test_base_retarget_during_mergeable_poll_blocks(self):
+        # Target gates must apply to the freshest polled response: a PR
+        # retargeted away from master between the first read and the final
+        # poll must not report merge-ready.
+        with (
+            patch.object(
+                gate,
+                "gh",
+                side_effect=fixture(transient_none_polls=1, base_ref_after_polls=1),
+            ),
+            patch.object(gate.time, "sleep", return_value=None),
+        ):
+            reasons = gate.inspect(102, SHA)[0]
+        self.assertTrue(any("target repository or branch" in r for r in reasons))
+
+    def test_base_repo_change_during_mergeable_poll_blocks(self):
+        with (
+            patch.object(
+                gate,
+                "gh",
+                side_effect=fixture(transient_none_polls=1, base_repo_after_polls=1),
+            ),
+            patch.object(gate.time, "sleep", return_value=None),
+        ):
+            reasons = gate.inspect(102, SHA)[0]
+        self.assertTrue(any("target repository or branch" in r for r in reasons))
+
+    def test_head_repo_change_during_mergeable_poll_blocks(self):
+        with (
+            patch.object(
+                gate,
+                "gh",
+                side_effect=fixture(
+                    transient_none_polls=1,
+                    head_repo_after_polls=1,
+                ),
+            ),
+            patch.object(gate.time, "sleep", return_value=None),
+        ):
+            reasons = gate.inspect(102, SHA)[0]
+        self.assertTrue(any("manual approval" in r for r in reasons))
+
+    def test_author_change_during_mergeable_poll_blocks(self):
+        with (
+            patch.object(
+                gate,
+                "gh",
+                side_effect=fixture(transient_none_polls=1, author_after_polls=1),
+            ),
+            patch.object(gate.time, "sleep", return_value=None),
+        ):
+            reasons = gate.inspect(102, SHA)[0]
+        self.assertTrue(any("manual approval" in r for r in reasons))
+
+    def test_none_status_check_rollup_blocks_without_crashing(self):
+        reasons = self.check(null_status_check_rollup=True)
+        self.assertTrue(any("no completed repository CI" in r for r in reasons))
 
     def test_missing_repo_workflow_blocks(self):
         self.assertTrue(
@@ -1367,6 +1462,50 @@ class MonitorTests(unittest.TestCase):
         self.assertIn(102, by_number)
         self.assertIn("error", by_number[103])
         self.assertTrue(by_number[103]["error"].startswith("per-PR fetch failed:"))
+
+    def test_none_status_check_rollup_and_latest_reviews_snapshot_cleanly(self):
+        # `gh pr list --json` can return null for these fields; the snapshot
+        # must treat them as empty instead of degrading to a per-PR error.
+        class Config:
+            def read_text(self):
+                return '{"created_after_pr":101}'
+
+        pr = {
+            "number": 102,
+            "headRefOid": SHA,
+            "baseRefName": "master",
+            "author": {"login": "TurboCheetah"},
+            "isDraft": False,
+            "statusCheckRollup": None,
+            "latestReviews": None,
+        }
+
+        def fake_gh(*args, **_):
+            if args[0] == "pr":
+                return [pr]
+            if args[1].endswith("/comments"):
+                return [[]]
+            return {
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "reviewThreads": {
+                                "nodes": [],
+                                "pageInfo": {"hasNextPage": False, "endCursor": None},
+                            }
+                        }
+                    }
+                }
+            }
+
+        with (
+            patch.object(monitor, "CONFIG", Config()),
+            patch.object(monitor, "gh", side_effect=fake_gh),
+        ):
+            out = monitor.snapshot()["prs"][0]
+        self.assertNotIn("error", out)
+        self.assertEqual(out["checks"], [])
+        self.assertEqual(out["bot_reviews"], [])
 
     def test_pr_list_beyond_one_page_single_request(self):
         class Config:
