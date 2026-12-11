@@ -16,7 +16,11 @@ SLOT="0"
 KEYWORDS="~amd64"
 
 src_compile() {
-	ego build -mod=vendor -trimpath -o "${T}/${PN}" ./ipinfo || die
+	ego build -mod=vendor -trimpath -o "${T}/${PN}" ./ipinfo || die "build failed"
+}
+
+src_test() {
+	ego test -mod=vendor ./ipinfo/... ./lib/... || die "tests failed"
 }
 
 src_install() {
