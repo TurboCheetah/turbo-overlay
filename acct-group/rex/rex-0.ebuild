@@ -7,6 +7,6 @@ inherit acct-group
 
 DESCRIPTION="Group for the Rex terminal multiplexer shared server"
 
-KEYWORDS="~amd64 ~arm64"
+KEYWORDS="amd64 arm64"
 
 ACCT_GROUP_ID=-1

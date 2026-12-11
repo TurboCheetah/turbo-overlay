@@ -55,7 +55,7 @@ For an existing desktop installation:
    adapter install, or repository update automatically uninstalls it.
 
 For an OpenRC-hosted CLI runtime, read the package's
-[`README.gentoo`](dev-util/t3code-openrc/files/README.gentoo-r4) first (once
+[`README.gentoo`](dev-util/t3code-openrc/files/README.gentoo-r5) first (once
 installed, it is `/usr/share/doc/t3code-openrc-*/README.gentoo*`):
 
 1. Review the [upstream CLI installation instructions](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md#command-line)
