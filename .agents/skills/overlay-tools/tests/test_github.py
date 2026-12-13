@@ -275,3 +275,18 @@ class TestGitHubClientLatestTag:
         assert info is not None
         assert info.tag == "v2.0.0"
         assert info.version == "2.0.0"
+
+    def test_skips_non_gentoo_tags_like_build_metadata(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json=[{"name": "v1.10.0+build.42"}, {"name": "v1.10.0"}, {"name": "v1.9.0"}],
+            )
+
+        client = GitHubClient()
+        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        info = client.get_latest_tag("foo/bar")
+
+        assert info is not None
+        assert info.tag == "v1.10.0"
+        assert info.version == "1.10.0"

@@ -55,6 +55,8 @@ class GentooVersion:
         return s
 
     def to_pep440(self) -> str:
+        if len(self.suffixes) > 1:
+            raise VersionError(f"Cannot represent multi-suffix Gentoo version in PEP 440: {self}")
         s = self.base
         if self.suffix_type == "alpha":
             s += f"a{self.suffix_num or 0}"

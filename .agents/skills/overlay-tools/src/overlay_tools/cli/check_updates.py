@@ -264,8 +264,8 @@ def filter_packages_by_channel(
     """Filter packages by the channel they would be checked on.
 
     Channel-less packages (no MY_PV channel marker) have channel None: they are
-    dropped by `include` and kept by `exclude`. Live-only packages (no non-live
-    ebuilds) are omitted.
+    dropped by `include` and kept by `exclude`. When a channel filter is active,
+    live-only packages (no non-live ebuilds) are omitted.
     """
     include_set = set(include or ())
     exclude_set = set(exclude or ())

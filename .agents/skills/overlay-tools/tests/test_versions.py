@@ -240,3 +240,8 @@ class TestGentooVersionToPep440:
     def test_patch(self):
         v = parse_gentoo_version("1.2.3_p1")
         assert v.to_pep440() == "1.2.3.post1"
+
+    def test_multi_suffix_rejected(self):
+        v = parse_gentoo_version("1.0_alpha_p2")
+        with pytest.raises(VersionError):
+            v.to_pep440()

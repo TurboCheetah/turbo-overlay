@@ -10,7 +10,6 @@ from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
 import httpx
-from packaging import version as pkg_version
 
 from overlay_tools.core.versions import (
     GENTOO_VERSION_RE,
@@ -26,14 +25,8 @@ MAX_TAG_PAGES = 20
 
 
 def _is_version_candidate(gentoo_version: str) -> bool:
-    """Return True if a normalized version string looks like a real version."""
-    if GENTOO_VERSION_RE.match(gentoo_version):
-        return True
-    try:
-        pkg_version.parse(gentoo_version)
-    except (pkg_version.InvalidVersion, ValueError):
-        return False
-    return True
+    """Return True if a normalized tag is a valid Gentoo ebuild version."""
+    return bool(GENTOO_VERSION_RE.match(gentoo_version))
 
 
 def _next_link_url(link_header: str | None) -> str | None:
