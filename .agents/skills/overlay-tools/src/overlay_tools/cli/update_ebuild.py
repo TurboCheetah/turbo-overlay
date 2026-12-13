@@ -582,13 +582,7 @@ def collect_paths_to_stage(
                 continue
             # Glob prefix also matches sibling packages (t3code-bin for t3code);
             # only stage cache files that actually belong to this package.
-            try:
-                belongs_to_package = (
-                    parse_ebuild_filename(f"{cache_path.name}.ebuild").pn == plan.context.name
-                )
-            except EbuildParseError:
-                continue
-            if belongs_to_package:
+            if _is_package_cache_file(cache_path, plan.context.name):
                 paths_to_add.append(cache_path)
     paths_to_add.extend(applied_changes.deleted_ebuild_paths)
     paths_to_add.extend(applied_changes.deleted_cache_paths)
