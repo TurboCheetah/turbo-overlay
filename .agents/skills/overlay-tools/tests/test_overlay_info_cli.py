@@ -2139,3 +2139,57 @@ def test_terminal_exclusions_merge_samples_and_keep_warnings(tmp_path, monkeypat
     code, output = invoke(root, capsys, "--full")
     assert code == 0 and output.out.count("[bold]manual[/bold] :rocket:") == 1
     assert "Shortened values" not in output.out
+
+
+def test_terminal_suggested_command_preserves_shell_quoting(tmp_path, capsys, monkeypatch):
+    root = make_overlay(tmp_path / """café's "test" \\ [bold]:rocket:""")
+    launcher = root / ".agents/skills/overlay-tools/bin/test-ebuild"
+    launcher.parent.mkdir(parents=True)
+    launcher.touch()
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setenv("COLUMNS", "40")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    code, output = invoke(root, capsys, "--full")
+    assert code == 0 and "\x1b[" in output.out
+    lines = re.sub(r"\x1b\[[0-9;]*m", "", output.out).splitlines()
+    command = next(line for line in lines if "--overlay-path" in line)
+    assert shlex.split(command) == [
+        ".agents/skills/overlay-tools/bin/test-ebuild",
+        "--overlay-path",
+        str(root),
+        "category/package/package-version.ebuild",
+    ]
+    assert str(root) in lines
+
+    unsafe = root.rename(tmp_path / "café\n\x1b[2J")
+    code, output = invoke(unsafe, capsys, "--full")
+    assert code == 0 and "\x1b[2J" not in output.out
+    assert "do not paste" in output.out
+    assert r"café\n\x1b[2J" in output.out
+
+
+@pytest.mark.parametrize("flags", [[], ["--full"]])
+def test_ascii_terminal_uses_plain_report(tmp_path, monkeypatch, flags):
+    import io
+
+    from overlay_tools.cli.overlay_info import main
+
+    root = make_overlay(tmp_path / "café")
+    masks = root / "profiles/package.mask"
+    masks.mkdir()
+    (masks / "café").write_text("dev-util/editor\n")
+    buffer = io.BytesIO()
+    stdout = io.TextIOWrapper(buffer, encoding="ascii", write_through=True)
+    monkeypatch.setattr(stdout, "isatty", lambda: True)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    assert main(["--overlay-path", str(root), *flags]) == 0
+    report = buffer.getvalue().decode("ascii")
+    assert report.startswith("Overlay context\n") and "\x1b" not in report
+    assert "dev-util/editor" in report
+    if flags:
+        assert r"profiles/package.mask/caf\u00e9" in report

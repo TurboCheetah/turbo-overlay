@@ -42,6 +42,10 @@ Versions follow file path order, so the last entry may be an older revision.
 The terminal view hides unset configuration options, combines overlapping
 policy samples and labels inactive exclusions. It groups suggested checks by
 working directory and flags commands that require a trusted ebuild.
+Suggested commands preserve shell quoting and printable characters in checkout
+paths. If a path contains control characters, the terminal shows escapes and
+warns against pasting the command. Use `--json --full` for the exact value.
+ASCII-only terminals automatically use the plain report.
 Set `NO_COLOR=1` or redirect stdout for the detailed plain text report.
 `--json` emits one JSON object with `schema_version: 1` and includes all
 fields, including explicit nulls and separate exclusion samples.

@@ -16,7 +16,10 @@ from overlay_tools.core.ebuilds import EbuildName, parse_ebuild_filename
 
 
 def literal(value: str) -> str:
-    return json.dumps(value, ensure_ascii=True)[1:-1]
+    # Suggested commands are already shell-quoted. Escape only terminal controls.
+    if value.isprintable():
+        return value
+    return "".join(char if char.isprintable() else ascii(char)[1:-1] for char in value)
 
 
 def omitted(section: dict[str, Any]) -> Text:
@@ -203,4 +206,6 @@ def print_context(console: Console, context: dict[str, Any]) -> None:
         for item in commands:
             if item.get("requires_trusted_ebuild"):
                 console.print("  Trusted ebuilds only", style="warning")
+            if not item["command"].isprintable():
+                console.print("  Escaped path · do not paste this command", style="warning")
             console.print("  " + literal(item["command"]), style="accent", soft_wrap=True)
