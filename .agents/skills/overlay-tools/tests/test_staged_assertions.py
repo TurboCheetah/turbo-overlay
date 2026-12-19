@@ -499,20 +499,29 @@ def test_legacy_expect_preserves_path_names_that_look_like_new_options(
     assert f"exists {name}" in result.stderr
 
 
-@pytest.mark.parametrize("revision", ["1", "1-r1"])
-def test_openrc_registry_checks_adapter_artifacts_without_starting_service(
-    runner, tmp_path, revision
-):
+OPENRC = test_ebuild.TOOLS_ROOT.parents[2] / "dev-util/t3code-openrc"
+
+
+def test_openrc_registry_matches_retained_ebuilds():
+    registry = OPENRC.parents[1] / "metadata/test-assertions.json"
+    atoms = json.loads(registry.read_text())["packages"]
+    retained = {f"=dev-util/{path.stem}" for path in OPENRC.glob("*.ebuild")}
+    assert retained
+    assert {atom for atom in atoms if atom.startswith("=dev-util/t3code-openrc-")} == retained
+
+
+@pytest.mark.parametrize("path", sorted(OPENRC.glob("*.ebuild")), ids=lambda p: p.stem)
+def test_openrc_registry_checks_adapter_artifacts_without_starting_service(runner, tmp_path, path):
     metadata = tmp_path / "overlay/metadata"
     metadata.mkdir()
     source = test_ebuild.TOOLS_ROOT.parents[2] / "metadata/test-assertions.json"
     (metadata / "test-assertions.json").write_text(source.read_text())
-    ebuild = f"dev-util/t3code-openrc/t3code-openrc-{revision}.ebuild"
+    ebuild = f"dev-util/t3code-openrc/{path.name}"
     files = [
         {"path": "etc/init.d/t3code", "mode": "0755"},
         {"path": "etc/conf.d/t3code", "mode": "0644"},
         {"path": "usr/libexec/t3code-openrc", "mode": "0755"},
-        {"path": f"usr/share/doc/t3code-openrc-{revision}", "type": "directory"},
+        {"path": f"usr/share/doc/{path.stem}", "type": "directory"},
     ]
     result = runner("--", "--package-checks", ebuild=ebuild, files=files)
     assert result.returncode == 0, result.stderr

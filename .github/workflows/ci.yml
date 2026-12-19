@@ -4,12 +4,16 @@ on:
   push:
     branches: [master]
     paths:
+      - metadata/test-assertions.json
+      - dev-util/t3code-openrc/*.ebuild
       - .agents/skills/overlay-tools/**
       - .github/workflows/ci.yml
       - .pre-commit-config.yaml
   pull_request:
     branches: [master]
     paths:
+      - metadata/test-assertions.json
+      - dev-util/t3code-openrc/*.ebuild
       - .agents/skills/overlay-tools/**
       - .github/workflows/ci.yml
       - .pre-commit-config.yaml

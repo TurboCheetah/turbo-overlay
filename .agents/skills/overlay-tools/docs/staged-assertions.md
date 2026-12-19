@@ -8,12 +8,13 @@ From the overlay root, run the OpenRC adapter smoke test with:
 
 ```sh
 .agents/skills/overlay-tools/bin/test-ebuild --build --package-checks \
-  --overlay-path "$PWD" dev-util/t3code-openrc/t3code-openrc-1-r1.ebuild
+  --overlay-path "$PWD" dev-util/t3code-openrc/t3code-openrc-1-r6.ebuild
 ```
 
 Omit `--build` to reuse the local image. This checks the init script, configuration,
 libexec adapter, and package documentation directory. The registry also covers
-`dev-util/t3code-openrc/t3code-openrc-1.ebuild`. It does not start a service or
+revisions `1-r4` and `1-r5`. Update the registry when adding or dropping an
+adapter revision. This test does not start a service or
 exercise a per-user T3 runtime. Dependency installation and Portage configuration
 writes occur inside Docker, not on the host.
 
@@ -37,7 +38,7 @@ For example:
 
 ```sh
 .agents/skills/overlay-tools/bin/test-ebuild \
-  dev-util/t3code-openrc/t3code-openrc-1-r1.ebuild \
+  dev-util/t3code-openrc/t3code-openrc-1-r6.ebuild \
   --expect-executable etc/init.d/t3code \
   --expect-type file:etc/conf.d/t3code \
   --expect-mode 0644:etc/conf.d/t3code \
@@ -70,7 +71,7 @@ fallbacks, script discovery, or shell commands.
 {
   "version": 1,
   "packages": {
-    "=dev-util/t3code-openrc-1-r1": [
+    "=dev-util/t3code-openrc-1-r6": [
       {"kind": "type", "path": "etc/conf.d/t3code", "type": "file"},
       {"kind": "mode", "path": "etc/conf.d/t3code", "mode": "0644"},
       {"kind": "executable", "path": "usr/libexec/t3code-openrc"}
@@ -105,11 +106,11 @@ does not guess the argument format from path names or filesystem contents.
 
 ```sh
 # Legacy presence paths, including a filename that looks like an option:
-docker/run-ebuild dev-util/t3code-openrc/t3code-openrc-1-r1.ebuild \
+docker/run-ebuild dev-util/t3code-openrc/t3code-openrc-1-r6.ebuild \
   etc/init.d/t3code --expect-mode
 
 # Explicit assertion options and registry checks:
-docker/run-ebuild dev-util/t3code-openrc/t3code-openrc-1-r1.ebuild -- \
+docker/run-ebuild dev-util/t3code-openrc/t3code-openrc-1-r6.ebuild -- \
   --package-checks --expect-mode 0644:etc/conf.d/t3code
 ```
 

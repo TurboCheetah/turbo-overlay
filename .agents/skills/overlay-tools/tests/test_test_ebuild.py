@@ -350,6 +350,27 @@ def test_run_ebuild_copies_private_overlay_readable(tmp_path: Path) -> None:
     assert snapshot(source) == before
 
 
+def test_package_checks_read_registry_from_mount_before_copy(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    overlay(source)
+    (source / "metadata").mkdir()
+    (source / "metadata/test-assertions.json").write_text(
+        '{"version":1,"packages":{"=dev-util/t3code-nightly-bin-1":'
+        '[{"kind":"type","type":"file","path":"usr/bin/tool"}]}}'
+    )
+    result = run_ebuild_main(
+        tmp_path,
+        EBUILD,
+        "--",
+        "--package-checks",
+        OVERLAY_SOURCE=str(source),
+        OVERLAY_REPO=str(tmp_path / "copy"),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "OK: type usr/bin/tool" in result.stdout
+
+
 def test_run_ebuild_copy_failure_exits_2(tmp_path: Path) -> None:
     result = run_ebuild_main(
         tmp_path,
