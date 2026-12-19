@@ -8,6 +8,7 @@ on:
       - dev-util/t3code-openrc/**
       - .agents/skills/overlay-tools/**
       - .github/workflows/ci.yml
+      - .github/workflows/qa-ebuild.yml
       - .pre-commit-config.yaml
   pull_request:
     branches: [master]
@@ -16,6 +17,7 @@ on:
       - dev-util/t3code-openrc/**
       - .agents/skills/overlay-tools/**
       - .github/workflows/ci.yml
+      - .github/workflows/qa-ebuild.yml
       - .pre-commit-config.yaml
 
 concurrency:

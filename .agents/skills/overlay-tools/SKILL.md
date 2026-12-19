@@ -10,6 +10,7 @@ aliases:
   - check-updates
   - update-ebuild
   - test-ebuild
+  - qa-ebuild
 ---
 
 # Overlay Tools
@@ -147,6 +148,45 @@ it out. It uses the base branch when there is no open PR.
 If the local copy has unpublished commits, the command reports an error and
 preserves those commits for manual recovery.
 
+### qa-ebuild
+
+Run local read-only QA before a phase test. Use a trusted launcher and pass the
+checkout under review explicitly. For automation, request `--json` and inspect
+`status`, `findings`, `package_coverage` and `skipped` even on a pass. Terminal
+output groups common coverage and lists package exceptions separately.
+
+```bash
+.agents/skills/overlay-tools/bin/qa-ebuild --overlay-path /path/to/pr-checkout category/package
+.agents/skills/overlay-tools/bin/qa-ebuild --overlay-path /path/to/pr-checkout --all --json
+.agents/skills/overlay-tools/bin/qa-ebuild --overlay-path /path/to/pr-checkout --changed-since origin/master --json
+```
+
+Read [the QA contract](docs/qa-ebuild.md) before interpreting a result. Exit `0`
+allows advisory findings. Error findings exit `1`. Inconclusive work takes
+precedence and exits `2`, including empty scans without findings.
+Remote DIST bytes and expanded metadata are unchecked.
+The default command reuses the existing tools `.venv`; it never resolves
+dependencies, sources package code or regenerates caches or Manifests. Missing
+environment is inconclusive. Provision it once as a separate setup step, not
+during a scan, using the command in [the README](README.md#read-only-local-qa).
+Thin Manifests do not require local records; in thin mode an unrecorded AUX file
+receives path validation only, not content or checksum checks. Do not repair
+baseline caches merely to make this check green.
+
+Keep the integrations distinct. The verbose `qa-ebuild-info` pre-commit hook is
+informational and displays the authoritative QA status while its wrapper exits
+`0`. The separate `qa-ebuild.yml` workflow runs `qa-ebuild-check --changed-since REF`.
+Findings and environment failures give a nonzero exit. A clean selection with
+no current targets prints `not applicable: no package targets changed`.
+Shared layout, profile and eclass changes select all current packages, as does
+an initial push. Each QA push uses a separate concurrency group to preserve
+its own diff check. Runs for the same PR can still supersede each other.
+Keep GitHub inputs in step environment variables and replay the actual workflow
+body when changing this integration. Neither hook nor CI enables pkgcheck.
+`--pkgcheck` is a separate trusted-code opt-in. External pkgcheck/pkgcore may source
+ebuilds and write metadata caches, so the default no-execution/read-only guarantee
+does not extend to that opt-in.
+
 ### test-ebuild
 
 Run a specific version through real Portage phases in a disposable Gentoo
@@ -228,14 +268,17 @@ Secrets, webhook registration, cron schedule, and state stay outside Git.
 |----------|-------------|
 | `GITHUB_TOKEN` | GitHub API token for higher rate limits |
 
-## Workflow
+## Update workflow
 
-1. Run `check-updates` to find outdated packages
-2. Run `update-ebuild --pr` to bump version and create PR
-3. Or manually: `update-ebuild -v X.Y.Z category/package`
-4. Phase-test the exact ebuild: `test-ebuild --overlay-path /path/to/pr-checkout category/package/package-version.ebuild` (add `--build` on first use)
-5. Test: `emerge -1v category/package`
-6. QA: `pkgcheck scan category/package`
+1. Run `.agents/skills/overlay-tools/bin/check-updates --json` and review the package's update policy.
+2. Preview the bump with `.agents/skills/overlay-tools/bin/update-ebuild -n -v X.Y.Z category/package`.
+3. Apply the requested bump locally or use `--pr` when publishing a PR is requested.
+4. Run `.agents/skills/overlay-tools/bin/qa-ebuild --overlay-path /path/to/pr-checkout --json category/package`.
+5. For trusted changes, run `pkgcheck scan -f latest category/package` in the
+   target checkout and phase-test the exact ebuild with
+   `.agents/skills/overlay-tools/bin/test-ebuild`.
+
+Host installation is a separate operation. Only run `emerge` when requested.
 
 ## Version Format Reference
 
