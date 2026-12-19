@@ -215,7 +215,7 @@ def test_hook_deleted_cache_reports_real_failure(tmp_path):
     assert "Missing metadata cache" in result.stdout
 
 
-@pytest.mark.parametrize("paths", [[], ["dev-util/adapter/README.md"], ["../outside"], ["--bad"]])
+@pytest.mark.parametrize("paths", [[], ["README.md"], ["../outside"], ["--bad"]])
 def test_hook_empty_unrelated_or_invalid_inputs_never_report_package_pass(tmp_path, paths):
     root = make_overlay(tmp_path / "repo", thin=True)
     result = invoke(root, "--informational", *paths)
@@ -245,6 +245,39 @@ def initialize(root):
     git(root, "add", ".")
     git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
     return git(root, "rev-parse", "HEAD")
+
+
+def test_changed_misc_file_is_checked_by_hook_and_ci(tmp_path):
+    root = make_overlay(tmp_path / "repo")
+    path = "dev-util/adapter/REPIN.md"
+    (root / path).write_text("notes")
+    base = initialize(root)
+    (root / path).write_text("edited")
+    for args, expected in [(("--informational", path), 0), (("--changed-since", base), 1)]:
+        result = invoke(root, *args)
+        assert result.returncode == expected
+        assert "Missing MISC Manifest record" in result.stdout
+        assert path in result.stdout
+
+
+@pytest.mark.parametrize("leftover", ["package", "cache", "none"])
+def test_ci_last_ebuild_removal_requires_complete_cleanup(tmp_path, leftover):
+    root = make_overlay(tmp_path / "repo")
+    base = initialize(root)
+    if leftover == "package":
+        (root / "dev-util/adapter/adapter-1.ebuild").unlink()
+    else:
+        shutil.rmtree(root / "dev-util/adapter")
+    if leftover != "cache":
+        (root / "metadata/md5-cache/dev-util/adapter-1").unlink()
+    result = invoke(root, "--changed-since", base)
+    if leftover == "none":
+        assert result.returncode == 0
+        assert "not applicable" in result.stdout
+    else:
+        assert result.returncode == 1
+        assert "Last ebuild removed" in result.stdout
+        assert "not applicable" not in result.stdout
 
 
 def test_ci_tooling_only_is_explicitly_not_applicable(tmp_path):
@@ -542,7 +575,7 @@ def test_workflow_never_hides_missing_tools(tmp_path, missing):
         ("profiles/package.mask", True),
         ("eclass/local.eclass", True),
         (".agents/skills/overlay-tools/docs/qa-ebuild.md", False),
-        ("dev-util/adapter/README.md", False),
+        ("dev-util/adapter/README.md", True),
         ("dev-util/adapter/Manifest/extra", False),
         ("metadata/update-exclusions.json", False),
     ],
@@ -611,9 +644,7 @@ def test_workflow_config_keeps_tooling_gates_and_full_history():
     for event in ["push", "pull_request"]:
         paths = workflow["on"][event]["paths"]
         assert {
-            "*/*/*.ebuild",
-            "*/*/Manifest",
-            "*/*/metadata.xml",
+            "*/*/*",
             "*/*/files/**",
             "metadata/md5-cache/**",
             "metadata/layout.conf",

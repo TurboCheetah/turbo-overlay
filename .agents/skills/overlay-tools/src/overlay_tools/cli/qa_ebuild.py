@@ -44,11 +44,12 @@ def main(argv: list[str] | None = None) -> int:
             packages = select_changed(root, args.changed_since, report)
         else:
             packages = select_all(root) if args.all else select_explicit(root, args.targets)
-        if not packages:
+        if packages:
+            run_local(root, packages, report)
+            if args.pkgcheck:
+                run_pkgcheck(root, packages, report)
+        elif not report.findings:
             raise QAInputError("Empty selection; provide targets, --all or --changed-since REF")
-        run_local(root, packages, report)
-        if args.pkgcheck:
-            run_pkgcheck(root, packages, report)
     except (QAInputError, OSError, UnicodeError) as exc:
         report.inconclusive = True
         report.add("input_environment", getattr(exc, "path", ""), str(exc))

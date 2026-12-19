@@ -34,15 +34,16 @@ Run either launcher from any working directory with an explicit overlay path.
 ```
 
 Choose exactly one selection method: explicit targets, `--all`, or
-`--changed-since REF`. With no targets or an empty selection, the result is
-INCONCLUSIVE, never PASS. An empty or whitespace-only `--changed-since` reference
-is invalid, even when explicit targets are also supplied. The overlay must contain
-`profiles/repo_name` and `metadata/layout.conf`.
+`--changed-since REF`. An empty selection without findings is
+INCONCLUSIVE. An incomplete package removal is a finding even when no packages
+remain. An empty or whitespace-only `--changed-since` reference
+is invalid, even when explicit targets are also supplied. Supply a nonempty path to
+an existing overlay directory containing `profiles/repo_name` and `metadata/layout.conf`.
 
 ## Selection and safety
 
 Explicit targets can be unversioned `category/package` atoms, absolute package
-paths inside the overlay, package ebuilds, `metadata.xml`, `Manifest`, `files/`
+paths inside the overlay, any top-level package file, `files/`
 or paths under `files/`, or `metadata/md5-cache/category/package-version`.
 All targets must exist. Duplicate targets select the package once. A target
 selects all of that package's ebuilds, not just the targeted version.
@@ -65,14 +66,18 @@ and unions these paths:
 
 There is no implicit branch, remote fetch, merge-base or three-dot comparison.
 Rename paths include both sides. Deleted files still select a surviving package.
-Fully deleted packages and unrelated paths appear in `skipped`; they cannot be
-examined. Changes to layout configuration, profiles or eclasses select all
+Removing the last ebuild while leaving package files or the matching cache
+fails QA. Fully removed packages and unrelated paths appear in `skipped`.
+Edits to top-level package files such as `REPIN.md` and `DESIGN.md` select their
+package because full Manifests cover them as MISC records.
+Changes to layout configuration, profiles or eclasses select all
 current packages because they can affect shared behavior. Cache changes map to
 current package atoms. Untracked files do not select packages through Git diff;
 `skipped` lists them. Use explicit targets or `--all` to include a new package.
 Untracked files inside an already selected package receive the applicable local
 checks, not blanket content validation. Every selected package-tree path receives
-safety validation. Full Manifests require records for local files, but thin
+safety validation. Unreadable subdirectories make the scan inconclusive.
+Full Manifests require records for local files, but thin
 Manifests do not. In particular, an unrecorded AUX file in a thin package receives
 path validation only; the tool does not read or validate its content or checksum.
 Git commands disable external diff, textconv, hooks, fsmonitor, untracked-cache
@@ -129,7 +134,10 @@ inputs. Use explicit targets or `--all` instead, neither of which invokes Git.
   unsupported XML encoding declarations are metadata findings, not crashes.
 - Every ebuild needs its corresponding md5-cache file. Cache fields must use
   key/value syntax without duplicate keys. The `_md5_` field must match the
-  ebuild's bytes. Cache files without a corresponding ebuild are findings.
+  ebuild's bytes. Missing or malformed fingerprints count as unchecked.
+  A mix of checked and unchecked fingerprints gives partial coverage.
+  Cache ownership uses the complete Gentoo version suffix. Cache files without
+  a corresponding ebuild are findings.
   This is not validation of expanded dependencies or eclass cache freshness.
   This byte fingerprint matches Portage's `eclass_cache.hashed_path.md5` and
   pkgcore's md5-cache validation with Snakeoil `LazilyHashedPath.md5`; it is not
@@ -176,8 +184,8 @@ is included in findings; output on a zero exit is advisory. The adapter requests
 ## Controller integration
 
 The local `qa-ebuild-info` pre-commit hook accepts exact filenames, deduplicates
-package targets and reports all local findings. Its filter covers package
-`*.ebuild`, `Manifest`, `metadata.xml`, `files/`, metadata cache entries, layout
+package targets and reports all local findings. Its filter covers all top-level
+package files, `files/`, metadata cache entries, layout
 configuration, profiles and eclasses. Shared inputs select all current packages.
 A deleted filename still maps to its surviving package when passed to the adapter;
 pre-commit itself normally omits fully deleted files. CI's Git selection includes
@@ -202,8 +210,8 @@ The wrapper's success means only that this informational hook does not block a
 commit. Use `qa-ebuild` for the authoritative direct CLI contract.
 
 CI runs `qa-ebuild-check --changed-since REF` without the informational flag.
-Selection uses the exact shared QA filename mapping, not every arbitrary file
-inside a package. For a successful Git selection with no current targets it prints
+Selection uses the same filename mapping as the hook. When Git selection finds
+no current targets and no incomplete removals, it prints
 `not applicable: no package targets changed` and exits `0`, with no package PASS
 claim. Skipped unrelated and fully removed package paths remain visible.
 Invalid input, unresolved bases, missing Git, missing environment or unavailable

@@ -1531,7 +1531,7 @@ def test_changed_selection_handles_empty_deleted_and_shared_paths(tmp_path, caps
         (root / "eclass/local.eclass").write_text("# shared\n")
         git(root, "add", "eclass")
     elif change == "package-delete":
-        git(root, "rm", "-qr", "dev-util/adapter")
+        git(root, "rm", "-qr", "dev-util/adapter", "metadata/md5-cache/dev-util/adapter-1")
     status, report = run(root, capsys, "--changed-since", "HEAD")
     assert status == (1 if change == "cache-delete" else 0 if change == "eclass" else 2)
     assert report["examined_count"] == (1 if change in {"cache-delete", "eclass"} else 0)
@@ -1861,3 +1861,62 @@ def test_public_launchers_ignore_environment_startup_code(tmp_path, name, provis
     assert ("PASS" if provisioned else "INCONCLUSIVE") in result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
     assert snapshot(root) == before
+
+
+@pytest.mark.parametrize("invalid", ["", "missing/..", "profiles/repo_name/.."])
+def test_invalid_overlay_does_not_scan_cwd(tmp_path, capsys, monkeypatch, invalid):
+    monkeypatch.chdir(make_overlay(tmp_path))
+    code, report = run(invalid, capsys, "--all")
+    assert code == 2
+    assert not report["packages"]
+
+
+@pytest.mark.parametrize("thin", [True, False])
+def test_unreadable_aux_subtree_is_inconclusive(tmp_path, capsys, monkeypatch, thin):
+    root = make_overlay(tmp_path, thin=thin)
+    blocked = root / "dev-util/adapter/files/hidden"
+    blocked.mkdir()
+    (blocked / "unrecorded.patch").touch()
+    original = Path.iterdir
+
+    def iterdir(path):
+        if path == blocked:
+            raise PermissionError(str(path))
+        return original(path)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    status, report = run(root, capsys, "--all")
+    assert status == 2
+    assert str(blocked) in report["findings"][0]["message"]
+    assert report["coverage"]["manifest_local"] != "full-local"
+
+
+@pytest.mark.parametrize("digest", ["", "_md5_=bad"])
+@pytest.mark.parametrize("mixed", [True, False])
+def test_invalid_cache_fingerprint_is_not_counted(tmp_path, capsys, digest, mixed):
+    root = make_overlay(tmp_path, thin=True)
+    if mixed:
+        add_version(root, "dev-util/adapter", 2)
+    (root / "metadata/md5-cache/dev-util/adapter-1").write_text(digest)
+    status, report = run(root, capsys, "--all")
+    assert status == 1
+    expected = "partial" if mixed else "unchecked"
+    assert report["coverage"]["cache"] == expected
+    assert report["package_coverage"]["dev-util/adapter"]["cache"] == expected
+
+
+def test_cache_maps_only_to_exact_package(tmp_path, capsys):
+    root = make_overlay(tmp_path, atom="dev-util/foo")
+    make_overlay(root, atom="dev-util/foo-2-bin")
+    cache = "metadata/md5-cache/dev-util/foo-2-bin-1"
+    assert run(root, capsys, "--all")[0] == 0
+    status, report = run(root, capsys, cache)
+    assert status == 0
+    assert report["packages"] == ["dev-util/foo-2-bin"]
+    git(root, "init", "-q")
+    git(root, "add", ".")
+    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
+    (root / cache).unlink()
+    status, report = run(root, capsys, "--changed-since", "HEAD")
+    assert status == 1
+    assert report["packages"] == ["dev-util/foo-2-bin"]

@@ -7,8 +7,11 @@ import shutil
 import stat
 import subprocess
 import xml.etree.ElementTree as ET
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+from overlay_tools.core.update_policy import VERSION_SUFFIX_RE
 
 ManifestData = tuple[list[tuple[str, Path, str, list[str]]], set[tuple[str, str]]]
 LOCAL_CHECKS = ("metadata_xml", "manifest_local", "cache", "ebuild_advisory", "bash_syntax")
@@ -101,9 +104,11 @@ class Report:
 
     @property
     def exit_code(self) -> int:
-        if self.inconclusive or not self.packages:
+        if self.inconclusive:
             return 2
-        return int(any(f.severity == "error" for f in self.findings))
+        if any(f.severity == "error" for f in self.findings):
+            return 1
+        return 0 if self.packages else 2
 
     def to_dict(self) -> dict:
         return {
@@ -150,14 +155,25 @@ def safe_path(root: Path, path: Path) -> Path:
 
 
 def validate_root(raw: str) -> Path:
+    if not raw:
+        raise QAInputError("--overlay-path cannot be empty")
+    if not Path(raw).is_dir():
+        raise QAInputError(f"Overlay is not a directory: {raw}")
     root = resolve_path(Path(raw).absolute())
-    if not root.is_dir():
-        raise QAInputError(f"Overlay is not a directory: {root}")
     for name in ["profiles/repo_name", "metadata/layout.conf"]:
         path = safe_path(root, root / name)
         if not path.is_file():
             raise QAInputError(f"Missing overlay marker: {name}")
     return root
+
+
+def cache_package(filename: str) -> str | None:
+    suffix = VERSION_SUFFIX_RE.search(filename)
+    return filename[: suffix.start()] if suffix else None
+
+
+def package_ebuilds(package: Path) -> list[Path]:
+    return sorted(p for p in package.iterdir() if p.name.endswith(".ebuild"))
 
 
 def select_explicit(root: Path, targets: list[str]) -> list[str]:
@@ -168,28 +184,20 @@ def select_explicit(root: Path, targets: list[str]) -> list[str]:
             raise QAInputError(f"Target does not exist: {target}")
         parts = path.relative_to(root).parts
         if len(parts) == 4 and parts[:2] == ("metadata", "md5-cache"):
-            matches = [
-                atom
-                for atom in select_all(root)
-                if atom.split("/", 1)[0] == parts[2]
-                and re.fullmatch(re.escape(atom.split("/", 1)[1]) + r"-[0-9].*", parts[3])
-            ]
-            if len(matches) != 1:
+            package_name = cache_package(parts[3])
+            atom = f"{parts[2]}/{package_name}"
+            if not package_name or atom not in select_all(root):
                 raise QAInputError(f"Cannot map cache target to one package: {target}")
-            selected.add(matches[0])
+            selected.add(atom)
             continue
         if len(parts) < 2 or not all(
             re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", p) for p in parts[:2]
         ):
             raise QAInputError(f"Not a package target: {target}")
         package = root.joinpath(*parts[:2])
-        if not package.is_dir() or not list(package.glob("*.ebuild")):
+        if not package.is_dir() or not package_ebuilds(package):
             raise QAInputError(f"No ebuilds in package: {target}")
-        if len(parts) > 2 and not (
-            parts[2] in {"Manifest", "metadata.xml", "files"}
-            or len(parts) == 3
-            and parts[2].endswith(".ebuild")
-        ):
+        if len(parts) > 3 and parts[2] != "files":
             raise QAInputError(f"Unsupported package path: {target}")
         selected.add("/".join(parts[:2]))
     return sorted(selected)
@@ -204,7 +212,7 @@ def select_all(root: Path) -> list[str]:
         safe_path(root, category)
         for package in sorted(category.iterdir()):
             safe_path(root, package)
-            if package.is_dir() and list(package.glob("*.ebuild")):
+            if package.is_dir() and package_ebuilds(package):
                 selected.extend(select_explicit(root, [str(package)]))
     return sorted(set(selected))
 
@@ -401,24 +409,23 @@ def select_paths(root: Path, paths: list[str], report: Report) -> list[str]:
         if name == "metadata/layout.conf" or parts[0] in {"eclass", "profiles"}:
             matches.update(available)
         elif len(parts) == 4 and parts[:2] == ("metadata", "md5-cache"):
-            matches.update(
-                atom
-                for atom in available
-                if atom.split("/")[0] == parts[2]
-                and re.fullmatch(re.escape(atom.split("/")[1]) + r"-[0-9].*", parts[3])
-            )
-        elif (
-            len(parts) >= 3
-            and "/".join(parts[:2]) in available
-            and (
-                (
-                    len(parts) == 3
-                    and (parts[2].endswith(".ebuild") or parts[2] in {"Manifest", "metadata.xml"})
-                )
-                or parts[2] == "files"
-            )
-        ):
-            matches.add("/".join(parts[:2]))
+            package_name = cache_package(parts[3])
+            if package_name and (atom := f"{parts[2]}/{package_name}") in available:
+                matches.add(atom)
+        elif len(parts) == 3 or (len(parts) > 3 and parts[2] == "files"):
+            atom = "/".join(parts[:2])
+            if atom in available:
+                matches.add(atom)
+            elif len(parts) == 3 and name.endswith(".ebuild") and not (root / name).exists():
+                package = root / atom
+                cache = safe_path(root, root / "metadata/md5-cache" / parts[0] / Path(name).stem)
+                if (package.is_dir() and any(package.iterdir())) or cache.exists():
+                    report.add(
+                        "selection",
+                        package,
+                        "Last ebuild removed but package files or cache remain",
+                    )
+                    continue
         selected.update(matches)
         if not matches:
             report.skipped.append(
@@ -431,17 +438,29 @@ def select_paths(root: Path, paths: list[str], report: Report) -> list[str]:
     return sorted(selected)
 
 
+def tree_entries(directory: Path) -> Iterator[Path]:
+    # Path.rglob silently omits unreadable subtrees.
+    pending = [directory]
+    while pending:
+        for entry in pending.pop().iterdir():
+            yield entry
+            if stat.S_ISDIR(entry.lstat().st_mode):
+                pending.append(entry)
+
+
 def preflight(root: Path, packages: list[str]) -> None:
     """Validate every selected tree before any package content is read."""
     safe_path(root, root / "metadata/md5-cache")
     for atom in packages:
         package = safe_path(root, root / atom)
-        for path in package.rglob("*"):
-            safe_path(root, path)
         cache_dir = safe_path(root, root / "metadata/md5-cache" / package.parent.name)
+        for path in tree_entries(package):
+            safe_path(root, path)
+            if path.parent == package and path.name.endswith(".ebuild"):
+                safe_path(root, cache_dir / path.stem)
         if cache_dir.exists():
             for path in cache_dir.iterdir():
-                if path.name.startswith(package.name + "-"):
+                if cache_package(path.name) == package.name:
                     safe_path(root, path)
 
 
@@ -464,7 +483,7 @@ def check_package(
                 report.add("metadata_xml", xml, "Expected pkgmetadata root element")
     report.coverage["metadata_xml"] = "checked"
     check_manifest(package, report, thin, manifest_data)
-    ebuilds = sorted(package.glob("*.ebuild"))
+    ebuilds = package_ebuilds(package)
     cache_dir = root / "metadata/md5-cache" / package.parent.name
     caches_checked = 0
     for ebuild in ebuilds:
@@ -483,18 +502,15 @@ def check_package(
         digest = values.get("_md5_", "")
         if not re.fullmatch(r"[0-9a-f]{32}", digest):
             report.add("cache", cache, "Missing or malformed _md5_ cache fingerprint")
-        elif digest != hashlib.md5(read_bytes(ebuild, "cache")).hexdigest():
+            continue
+        if digest != hashlib.md5(read_bytes(ebuild, "cache")).hexdigest():
             report.add("cache", cache, "Stale ebuild _md5_ cache fingerprint")
         caches_checked += 1
         report.coverage["cache"] = "partial"
     if cache_dir.is_dir():
         expected = {ebuild.stem for ebuild in ebuilds}
         for cache in sorted(cache_dir.iterdir()):
-            # Match Gentoo version starts, not another package with the same prefix.
-            if (
-                re.fullmatch(re.escape(package.name) + r"-[0-9].*", cache.name)
-                and cache.name not in expected
-            ):
+            if cache_package(cache.name) == package.name and cache.name not in expected:
                 report.add("cache", cache, "Orphan metadata cache without an ebuild")
     report.coverage["cache"] = (
         "checked-local-ebuild-fingerprints"
@@ -634,20 +650,24 @@ def check_manifest(
             if actual != digest.lower():
                 report.add("manifest_local", path, f"Manifest {algorithm} mismatch")
     if not thin:
-        local = [("EBUILD", p.name) for p in package.glob("*.ebuild")]
+        local = [("EBUILD", p.name) for p in package_ebuilds(package)]
         local.extend(
             ("MISC", p.name)
             for p in package.iterdir()
             if p.is_file() and p.name != "Manifest" and not p.name.endswith(".ebuild")
         )
-        local.extend(
-            ("AUX", str(p.relative_to(package / "files")))
-            for p in (package / "files").rglob("*")
-            if p.is_file()
-        )
+        files = package / "files"
+        if files.is_dir():
+            local.extend(
+                ("AUX", str(p.relative_to(files))) for p in tree_entries(files) if p.is_file()
+            )
         for kind, name in local:
             if (kind, name) not in seen:
-                report.add("manifest_local", package / name, f"Missing {kind} Manifest record")
+                report.add(
+                    "manifest_local",
+                    (files if kind == "AUX" else package) / name,
+                    f"Missing {kind} Manifest record",
+                )
     if report.coverage["manifest_local"] not in {"unchecked", "missing-manifest"}:
         report.coverage["manifest_local"] = "thin-records-only" if thin else "full-local"
 

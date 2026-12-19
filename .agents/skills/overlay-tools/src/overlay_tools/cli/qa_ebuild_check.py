@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         root = validate_root(args.overlay_path)
         if args.changed_since is not None:
             packages = select_changed(root, args.changed_since, report)
-            if not packages:
+            if not packages and not report.findings:
                 print("not applicable: no package targets changed")
                 for item in report.skipped:
                     print(f"skipped: {item['check']}: {item.get('path', '')}: {item['reason']}")
@@ -70,9 +70,10 @@ def main(argv: list[str] | None = None) -> int:
             packages = select_all(root)
         else:
             packages = select_paths(root, args.paths, report)
-        if not packages:
+        if not packages and not report.findings:
             raise QAInputError("Empty selection; no current package targets")
-        run_local(root, packages, report)
+        if packages:
+            run_local(root, packages, report)
     except (QAInputError, OSError, UnicodeError) as exc:
         report.inconclusive = True
         report.add("input_environment", getattr(exc, "path", ""), str(exc))

@@ -32,5 +32,5 @@ repos:
         require_serial: true
         verbose: true
         # Filename arguments select only matching packages. Shared inputs select all.
-        files: '^(?:[^./][^/]*/[^/]+/(?:[^/]+\.ebuild|Manifest|metadata\.xml|files/.+)|metadata/md5-cache/[^/]+/[^/]+|metadata/layout\.conf|profiles/.+|eclass/.+)$'
+        files: '^(?:[^./][^/]*/[^/]+/(?:[^/]+|files/.+)|metadata/md5-cache/[^/]+/[^/]+|metadata/layout\.conf|profiles/.+|eclass/.+)$'
 
