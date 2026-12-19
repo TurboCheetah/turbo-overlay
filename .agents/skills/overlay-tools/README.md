@@ -4,7 +4,8 @@ Shared Python library for turbo-overlay maintenance scripts.
 
 ## Installation
 
-No installation required. Scripts use `uv run` to manage dependencies automatically.
+Prepare the tools environment once from the repository root with
+`uv sync --locked --group dev --project .agents/skills/overlay-tools`.
 
 **Prerequisite**: Install [uv](https://github.com/astral-sh/uv)
 
@@ -111,6 +112,16 @@ It does **not** install runtime dependencies, run the GUI, or prove the package
 works on a real desktop; missing-library QA notices from a bare stage3 need
 confirmation after a full dependency install. Only test trusted ebuilds:
 Docker is not a sandbox for hostile package code.
+
+Strong staged checks are available through `--expect-executable`, `--expect-type`,
+`--expect-mode`, `--expect-link-target` and `--expect-resolved-link`. They inspect
+the install image without launching its payload; `--expect-resolved-link` follows
+links and resolves absolute targets inside that image, while `--expect-link-target`
+compares the stored link text. `--package-checks` adds only builtin assertions registered for
+the exact versioned atom in `metadata/test-assertions.json`. Read
+[the staged assertion guide](docs/staged-assertions.md) for validation, link
+semantics and registry policy. Legacy `--expect` keeps its final dangling-link
+presence behavior.
 
 ### Review new PRs
 
