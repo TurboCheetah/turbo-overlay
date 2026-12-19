@@ -18,6 +18,9 @@ Read the tracked package directories for the current inventory rather than relyi
 ## Build/Test/Lint Commands
 
 ```bash
+# Read-only local QA with a trusted, provisioned launcher. Inspect skipped checks.
+.agents/skills/overlay-tools/bin/qa-ebuild --overlay-path . --changed-since origin/master --json
+
 # QA validation (entire overlay)
 pkgcheck scan .
 

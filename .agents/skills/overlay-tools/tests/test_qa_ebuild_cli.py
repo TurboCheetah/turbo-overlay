@@ -1955,3 +1955,19 @@ def test_orphan_cache_safety_is_scoped_to_selected_packages(tmp_path, capsys):
     assert status == 2
     assert not report["packages"]
     assert str(orphan) in report["findings"][0]["message"]
+
+
+def test_terminal_qa_shows_coverage_exceptions_and_literal_findings(monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    report = qa_ebuild.Report(packages=["a/b"], selected_packages=["a/b", "a/c"])
+    report.coverage["cache"] = "partial"
+    report.package_coverage = {"a/b": {"cache": "checked"}, "a/c": {"cache": "not-run"}}
+    report.add("cache", "a/c", "[bold]missing[/bold]")
+    qa_ebuild.print_report(report)
+    text = capsys.readouterr().out
+    assert "\x1b[" in text and "FAIL" in text and "[bold]missing[/bold]" in text
+    assert "a/c  not-run" in text and "a/b  checked" in text
+    qa_ebuild.print_report(report, json_output=True)
+    assert json.loads(capsys.readouterr().out) == report.to_dict()

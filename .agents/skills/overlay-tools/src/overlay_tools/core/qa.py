@@ -110,12 +110,16 @@ class Report:
             return 1
         return 0 if self.packages else 2
 
+    @property
+    def status(self) -> str:
+        return {0: "PASS", 1: "FAIL", 2: "INCONCLUSIVE"}[self.exit_code]
+
     def to_dict(self) -> dict:
         return {
             **asdict(self),
             "examined_count": len(self.packages),
             "selected_count": len(self.selected_packages),
-            "status": {0: "PASS", 1: "FAIL", 2: "INCONCLUSIVE"}[self.exit_code],
+            "status": self.status,
         }
 
     def add(self, check: str, path: Path | str, message: str, severity: str = "error") -> None:

@@ -5,6 +5,7 @@ import json
 import sys
 from typing import NoReturn
 
+from overlay_tools.core.logging import terminal_console
 from overlay_tools.core.qa import (
     QAInputError,
     Report,
@@ -61,8 +62,47 @@ def print_report(report: Report, *, json_output: bool = False) -> None:
     """Render the same authoritative report for direct and controller callers."""
     if json_output:
         print(json.dumps(report.to_dict(), sort_keys=True))
+    elif console := terminal_console():
+        from rich.table import Table
+        from rich.text import Text
+
+        def literal(value: str) -> str:
+            return value if value.isprintable() else repr(value)
+
+        status = report.status
+        style = {"PASS": "success", "FAIL": "error", "INCONCLUSIVE": "warning"}[status]
+        console.print(
+            Text(status, style),
+            f"Examined {len(report.packages)} of {len(report.selected_packages)} selected packages",
+        )
+        for finding in report.findings:
+            severity = "error" if finding.severity == "error" else "warning"
+            console.print(
+                Text(finding.severity.upper(), severity), finding.check, literal(finding.path)
+            )
+            console.print("  " + literal(finding.message))
+        if report.selected_packages:
+            console.print(", ".join(map(literal, report.selected_packages)), style="package")
+            table = Table.grid(padding=(0, 2))
+            table.add_column(style="info")
+            table.add_column()
+            for check, result in report.coverage.items():
+                table.add_row(check.replace("_", " ").capitalize(), result.replace("-", " "))
+                for atom, coverage in report.package_coverage.items():
+                    if check in coverage and coverage[check] != result:
+                        table.add_row("", Text(f"{literal(atom)}  {coverage[check]}", "warning"))
+            console.print(table)
+        if report.skipped:
+            console.print("Skipped", style="warning")
+            for item in report.skipped:
+                console.print(
+                    " ",
+                    item["check"].replace("_", " "),
+                    literal(item.get("path", "")),
+                    literal(item["reason"]),
+                )
     else:
-        print(f"{report.to_dict()['status']}: examined {len(report.packages)} package(s)")
+        print(f"{report.status}: examined {len(report.packages)} package(s)")
         if report.selected_packages:
             print(
                 f"Selected {len(report.selected_packages)} package(s); coverage: {report.coverage}"

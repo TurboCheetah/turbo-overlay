@@ -1,6 +1,6 @@
 ---
 name: overlay-tools
-description: Gentoo overlay maintenance tools. Use /check-updates to find outdated packages, /update-ebuild to bump versions, /qa-ebuild for read-only local QA, /test-ebuild to run an ebuild's Portage phases in Docker.
+description: Inspect Gentoo overlays, maintain binary ebuilds, check upstream updates, and validate packages with local QA and Docker phase tests.
 license: MIT
 metadata:
   audience: maintainers
@@ -134,10 +134,14 @@ preserves those commits for manual recovery.
 
 ### qa-ebuild
 
-Run default local read-only QA before a phase test, using an explicit checkout path.
+Run local read-only QA before a phase test. Use a trusted launcher and pass the
+checkout under review explicitly. For automation, request `--json` and inspect
+`status`, `findings`, `package_coverage` and `skipped` even on a pass. Terminal
+output groups common coverage and lists package exceptions separately.
 
 ```bash
 .agents/skills/overlay-tools/bin/qa-ebuild --overlay-path /path/to/pr-checkout category/package
+.agents/skills/overlay-tools/bin/qa-ebuild --overlay-path /path/to/pr-checkout --all --json
 .agents/skills/overlay-tools/bin/qa-ebuild --overlay-path /path/to/pr-checkout --changed-since origin/master --json
 ```
 
@@ -230,14 +234,16 @@ Secrets, webhook registration, cron schedule, and state stay outside Git.
 |----------|-------------|
 | `GITHUB_TOKEN` | GitHub API token for higher rate limits |
 
-## Workflow
+## Update workflow
 
-1. Run `check-updates` to find outdated packages
-2. Run `update-ebuild --pr` to bump version and create PR
-3. Or manually: `update-ebuild -v X.Y.Z category/package`
-4. Phase-test the exact ebuild: `test-ebuild --overlay-path /path/to/pr-checkout category/package/package-version.ebuild` (add `--build` on first use)
-5. Test: `emerge -1v category/package`
-6. QA: `pkgcheck scan category/package`
+1. Run `check-updates --json` and review the package's update policy.
+2. Preview the bump with `update-ebuild -n -v X.Y.Z category/package`.
+3. Apply the requested bump locally or use `--pr` when publishing a PR is requested.
+4. Run `qa-ebuild --overlay-path /path/to/pr-checkout --json category/package`.
+5. For trusted changes, run `pkgcheck scan -f latest category/package` in the
+   target checkout and phase-test the exact ebuild with `test-ebuild`.
+
+Host installation is a separate operation. Only run `emerge` when requested.
 
 ## Version Format Reference
 
