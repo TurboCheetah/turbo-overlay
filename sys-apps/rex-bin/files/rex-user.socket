@@ -1,0 +1,12 @@
+[Unit]
+Description=Rex Personal Server Socket
+Documentation=https://www.superlogical.com/rex
+
+[Socket]
+ListenStream=%t/rex/server.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

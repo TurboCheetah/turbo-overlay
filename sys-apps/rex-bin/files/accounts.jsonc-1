@@ -1,0 +1,38 @@
+// Accounts for the Rex login server (rex-login-server only; the shared server
+// does not read this file).
+//
+// Empty as shipped, which lets nobody in. Listed accounts must already exist
+// on this machine. Under "accounts", each key is an account name and
+// "principals" lists the callers allowed to use it:
+//
+//   "tailscale:alice@example.com"  a person, by Tailscale login
+//   "tailscale:tag:ci"             a device with Tailscale tag tag:ci
+//   "tailscale:*"                  any person on the tailnet
+//   "tailscale:tag:*"              any tagged device
+//   "peer:1000"                    a local user, by user ID
+//   "identified"                   any caller Rex can identify
+//   "anonymous"                    callers Rex cannot identify (plain TCP)
+//
+// The special account "*" lets its callers use any regular account (UID >=
+// 1000). root and system accounts must always be listed by name; "anonymous"
+// cannot appear under "*" and can never use root.
+//
+// Example: let Alice use her own account and root, landing in her own account
+// unless she asks for root:
+//
+//   "accounts": {
+//     "alice": { "principals": ["tailscale:alice@example.com"] },
+//     "root":  { "principals": ["tailscale:alice@example.com"] },
+//   },
+//   "defaults": { "tailscale:alice@example.com": "alice" },
+//
+// Reload after editing (keeps still-authorized sessions running; closes
+// revoked connections):
+//   rc-service rex-login-server reload          (OpenRC)
+//   systemctl reload rex-login-server.service   (systemd, when running; in
+//     socket-activated mode before the first connection, the new file is read
+//     automatically when the service starts)
+{
+  "version": 1,
+  "accounts": {},
+}
