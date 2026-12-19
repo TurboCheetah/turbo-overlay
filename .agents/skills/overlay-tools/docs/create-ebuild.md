@@ -204,6 +204,7 @@ required assets. Then, from the overlay root, adapt the printed commands:
 
 ```bash
 ebuild dev-util/example-bin/example-bin-1.2.3.ebuild manifest
+egencache --repo "$(cat profiles/repo_name)" --update dev-util/example-bin
 pkgcheck scan -f latest dev-util/example-bin
 .agents/skills/overlay-tools/bin/test-ebuild \
   --overlay-path /path/to/overlay \
@@ -211,7 +212,10 @@ pkgcheck scan -f latest dev-util/example-bin
   dev-util/example-bin/example-bin-1.2.3.ebuild
 ```
 
-The first command can fetch upstream data and executes an ebuild. The phase
+The first command can fetch upstream data and executes an ebuild. Run
+`egencache` against the same checkout. For a worktree, use
+`--repositories-configuration` to map the repository name to that worktree
+without editing the installed repository configuration. The phase
 checker runs trusted code in Docker and needs a prepared image, or an explicit
 `--build`. Run these only after review, not merely because generation succeeded.
 A phase test does not establish complete runtime dependencies or prove that an

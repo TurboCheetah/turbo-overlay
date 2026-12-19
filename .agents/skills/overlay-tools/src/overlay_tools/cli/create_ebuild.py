@@ -12,7 +12,7 @@ from overlay_tools.core.create import build_plan, report, write_plan
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("atom", help="Exact unversioned category/package")
-    parser.add_argument("--overlay-path", type=Path, required=True, help="Existing overlay root")
+    parser.add_argument("--overlay-path", required=True, help="Existing overlay root")
     parser.add_argument("--version", required=True)
     parser.add_argument(
         "--template",
@@ -39,8 +39,10 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--write", action="store_true", help="Create new package; never overwrite")
     args = parser.parse_args(argv)
     try:
+        if not args.overlay_path:
+            raise ValueError("--overlay-path cannot be empty")
         plan = build_plan(
-            root=args.overlay_path,
+            root=Path(args.overlay_path),
             atom=args.atom,
             version=args.version,
             template=args.template,

@@ -73,6 +73,16 @@ def test_entropy_failure_leaves_no_open_descriptors_or_artifacts(overlay, capsys
                 os.close(int(descriptor))
 
 
+@pytest.mark.parametrize("mode", ["--dry-run", "--write"])
+def test_empty_overlay_path_does_not_select_cwd(overlay, monkeypatch, capsys, mode):
+    monkeypatch.chdir(overlay)
+    args = arguments(overlay, mode)
+    args[args.index("--overlay-path") + 1] = ""
+    assert invoke(args) == 1
+    assert "--overlay-path" in capsys.readouterr().err
+    assert not (overlay / "dev-util").exists()
+
+
 def test_default_preview_renders_both_artifacts_without_creating_category(overlay, capsys):
     assert invoke(arguments(overlay)) == 0
     output = capsys.readouterr().out
@@ -83,7 +93,15 @@ def test_default_preview_renders_both_artifacts_without_creating_category(overla
     assert "newbin \"${S}/example\" 'example'" in output
     assert "<email>owner@example.org</email>" in output
     assert "Manifest" in output
-    assert "pkgcheck scan -f latest dev-util/example-bin" in output
+    cache = output.index(
+        'egencache --repo "$(cat profiles/repo_name)" --update dev-util/example-bin'
+    )
+    assert (
+        output.index(".ebuild manifest")
+        < cache
+        < output.index("pkgcheck scan -f latest dev-util/example-bin")
+    )
+    assert "--repositories-configuration" in output
     assert not (overlay / "dev-util").exists()
 
 

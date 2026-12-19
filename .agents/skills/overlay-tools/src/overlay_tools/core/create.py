@@ -537,6 +537,8 @@ def report(plan: CreatePlan, *, written: bool = False) -> str:
             "Review license availability and redistribution rights; add dependencies and assets.",
             "Only after review, run these yourself from the overlay root:",
             f"  ebuild {plan.atom}/{ebuild} manifest",
+            "  # For worktrees, point --repositories-configuration at this checkout.",
+            f'  egencache --repo "$(cat profiles/repo_name)" --update {plan.atom}',
             f"  pkgcheck scan -f latest {plan.atom}",
             (
                 "  .agents/skills/overlay-tools/bin/test-ebuild --overlay-path "
