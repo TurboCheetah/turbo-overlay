@@ -2005,3 +2005,20 @@ def test_git_partial_checkout_does_not_lazy_fetch_missing_objects(tmp_path, caps
     assert report["revision"] is None
     assert report["dirty"] is None
     assert not marker.exists()
+
+
+def test_terminal_summary_preserves_limits_and_json(tmp_path, capsys, monkeypatch):
+    from overlay_tools.cli import overlay_info
+
+    root = make_overlay(tmp_path)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    code, output = invoke(root, capsys)
+    assert code == 0 and "\x1b[" in output.out
+    assert 'atom: "dev-util/editor"  ebuild count: 2' in output.out
+    code, data = invoke(root, capsys, "--json")
+    assert code == 0 and json.loads(data.out)["inventory"]["package_count"] == 2
+    monkeypatch.setattr(overlay_info, "SUMMARY_OUTPUT_BYTES", len(output.out.encode()) - 1)
+    code, failed = invoke(root, capsys)
+    assert code == 2 and not failed.out and "--full" in failed.err

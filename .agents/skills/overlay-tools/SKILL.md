@@ -1,11 +1,12 @@
 ---
 name: overlay-tools
-description: Gentoo overlay maintenance tools. Use /check-updates to find outdated packages, /update-ebuild to bump versions, /test-ebuild to run an ebuild's Portage phases in Docker.
+description: Inspect Gentoo overlays, maintain binary ebuilds, check upstream updates, and validate packages with local QA and Docker phase tests.
 license: MIT
 metadata:
   audience: maintainers
   workflow: gentoo-overlay
 aliases:
+  - overlay-info
   - check-updates
   - update-ebuild
   - test-ebuild
@@ -16,6 +17,21 @@ aliases:
 Maintenance tools for turbo-overlay Gentoo packages.
 
 ## Commands
+
+### overlay-info
+
+Start here to identify the checkout and inspect inventory, update exclusions,
+and suggested verification commands. Use the launcher from a trusted checkout.
+It reads current files and never runs the suggested commands.
+
+```bash
+.agents/skills/overlay-tools/bin/overlay-info --overlay-path /path/to/checkout --json
+```
+
+Read `checkout.git.status`, list `truncated` counts and `string_truncations`
+before acting on the summary. Request `--json --full` for exact values, masks
+and complete configuration when needed. Omit `--json` for an interactive view.
+See [the context guide](docs/overlay-info.md) for limits and one-time setup.
 
 ### check-updates
 
@@ -188,16 +204,6 @@ Secrets, webhook registration, cron schedule, and state stay outside Git.
 
 - **uv** - Install: `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - **Docker** (`test-ebuild` only) - https://docs.docker.com/engine/install/
-
-## Checkout context
-
-Before relying on package inventory or checkout identity, request
-`.agents/skills/overlay-tools/bin/overlay-info --overlay-path /path/to/checkout --json`
-from the repository root. Read
-[the context guide](docs/overlay-info.md) for bounded lists, truncation counts,
-unchecked Git state and opt-in `--full` masks/configuration. The command reads
-current files without a persistent cache and does not execute verification
-commands. Provision its tools environment separately.
 
 ## Environment Variables
 

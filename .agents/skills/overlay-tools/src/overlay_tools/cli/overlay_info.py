@@ -10,30 +10,55 @@ from typing import Any
 
 from overlay_tools.core.context import SUMMARY_OUTPUT_BYTES, generate_context
 from overlay_tools.core.errors import OverlayToolsError
+from overlay_tools.core.logging import terminal_console
 
 
 def render_text(context: dict[str, Any]) -> str:
-    lines = ["Overlay context"]
+    console = terminal_console()
+    lines: list[str] = []
+
+    def line(text: str, style: str = "") -> None:
+        if console and style:
+            with console.capture() as capture:
+                console.print(text, style=style, soft_wrap=True, end="")
+            text = capture.get()
+        lines.append(text)
+
+    def row(item: Any) -> str:
+        if console and isinstance(item, dict):
+            return "  ".join(
+                f"{key.replace('_', ' ')}: {json.dumps(value)}" for key, value in item.items()
+            )
+        return json.dumps(item, ensure_ascii=True)
+
+    line("Overlay context", "accent")
 
     def append(label: str, value: Any, indent: int = 0) -> None:
         # Only prettify fixed schema labels. Dynamic full_configuration paths
         # must stay raw, including underscore characters.
         display = label if "/" in label else label.replace("_", " ")
+        if not display.isprintable():
+            display = json.dumps(display)
         prefix = "  " * indent + display
+        style = "info" if indent else "accent"
         if isinstance(value, dict) and {"items", "total", "truncated"} <= value.keys():
-            lines.append(f"{prefix}: {value['total']} total, {value['truncated']} truncated")
-            for item in value["items"]:
-                lines.append("  " * (indent + 1) + json.dumps(item, ensure_ascii=True))
+            line(
+                f"{prefix}: {value['total']} total, {value['truncated']} truncated",
+                "warning" if value["truncated"] else style,
+            )
+            value = value["items"]
         elif isinstance(value, dict):
-            lines.append(f"{prefix}:")
+            line(f"{prefix}:", style)
             for key, child in value.items():
                 append(key, child, indent + 1)
+            return
         elif isinstance(value, list):
-            lines.append(f"{prefix}:")
-            for item in value:
-                lines.append("  " * (indent + 1) + json.dumps(item, ensure_ascii=True))
+            line(f"{prefix}:", style)
         else:
-            lines.append(f"{prefix}: {json.dumps(value, ensure_ascii=True)}")
+            line(f"{prefix}: {json.dumps(value, ensure_ascii=True)}")
+            return
+        for item in value:
+            line("  " * (indent + 1) + row(item))
 
     for key, value in context.items():
         append(key, value)
