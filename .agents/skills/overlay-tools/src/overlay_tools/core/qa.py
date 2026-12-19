@@ -176,8 +176,14 @@ def package_ebuilds(package: Path) -> list[Path]:
     return sorted(p for p in package.iterdir() if p.name.endswith(".ebuild"))
 
 
+def validate_atom_parts(category: str, package: str) -> None:
+    if not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", p) for p in (category, package)):
+        raise QAInputError(f"Not a package target: {category}/{package}")
+
+
 def select_explicit(root: Path, targets: list[str]) -> list[str]:
     selected = set()
+    available = None
     for target in targets:
         path = safe_path(root, Path(target) if Path(target).is_absolute() else root / target)
         if not path.exists():
@@ -186,14 +192,15 @@ def select_explicit(root: Path, targets: list[str]) -> list[str]:
         if len(parts) == 4 and parts[:2] == ("metadata", "md5-cache"):
             package_name = cache_package(parts[3])
             atom = f"{parts[2]}/{package_name}"
-            if not package_name or atom not in select_all(root):
+            if available is None:
+                available = set(select_all(root))
+            if not package_name or atom not in available:
                 raise QAInputError(f"Cannot map cache target to one package: {target}")
             selected.add(atom)
             continue
-        if len(parts) < 2 or not all(
-            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", p) for p in parts[:2]
-        ):
+        if len(parts) < 2:
             raise QAInputError(f"Not a package target: {target}")
+        validate_atom_parts(parts[0], parts[1])
         package = root.joinpath(*parts[:2])
         if not package.is_dir() or not package_ebuilds(package):
             raise QAInputError(f"No ebuilds in package: {target}")
@@ -213,8 +220,9 @@ def select_all(root: Path) -> list[str]:
         for package in sorted(category.iterdir()):
             safe_path(root, package)
             if package.is_dir() and package_ebuilds(package):
-                selected.extend(select_explicit(root, [str(package)]))
-    return sorted(set(selected))
+                validate_atom_parts(category.name, package.name)
+                selected.append(f"{category.name}/{package.name}")
+    return sorted(selected)
 
 
 def git_output(root: Path, arguments: list[str]) -> bytes:
@@ -398,7 +406,7 @@ def select_changed(root: Path, ref: str, report: Report) -> list[str]:
 
 def select_paths(root: Path, paths: list[str], report: Report) -> list[str]:
     """Map exact QA input paths, including deleted files, to surviving packages."""
-    available = select_all(root)
+    available = set(select_all(root))
     selected = set()
     for name in paths:
         if not name or Path(name).is_absolute() or any(p in {"..", "."} for p in name.split("/")):
@@ -448,24 +456,39 @@ def tree_entries(directory: Path) -> Iterator[Path]:
                 pending.append(entry)
 
 
-def preflight(root: Path, packages: list[str]) -> None:
-    """Validate every selected tree before any package content is read."""
-    safe_path(root, root / "metadata/md5-cache")
+def preflight(root: Path, packages: list[str]) -> dict[str, set[Path]]:
+    """Validate selected trees and return unmatched cache entries by package."""
+    cache_root = safe_path(root, root / "metadata/md5-cache")
+    unmatched: dict[str, set[Path]] = {atom: set() for atom in packages}
+    for category in sorted({atom.split("/")[0] for atom in packages}):
+        cache_dir = safe_path(root, cache_root / category)
+        if cache_dir.exists():
+            for path in cache_dir.iterdir():
+                owner = cache_package(path.name)
+                if owner and (atom := f"{category}/{owner}") in unmatched:
+                    unmatched[atom].add(safe_path(root, path))
+
     for atom in packages:
         package = safe_path(root, root / atom)
-        cache_dir = safe_path(root, root / "metadata/md5-cache" / package.parent.name)
+        cache_dir = cache_root / package.parent.name
         for path in tree_entries(package):
             safe_path(root, path)
             if path.parent == package and path.name.endswith(".ebuild"):
-                safe_path(root, cache_dir / path.stem)
-        if cache_dir.exists():
-            for path in cache_dir.iterdir():
-                if cache_package(path.name) == package.name:
-                    safe_path(root, path)
+                cache = cache_dir / path.stem
+                if cache in unmatched[atom]:
+                    unmatched[atom].remove(cache)
+                else:
+                    safe_path(root, cache)
+    return unmatched
 
 
 def check_package(
-    root: Path, atom: str, report: Report, thin: bool, manifest_data: ManifestData | None
+    root: Path,
+    atom: str,
+    report: Report,
+    thin: bool,
+    manifest_data: ManifestData | None,
+    orphan_caches: set[Path],
 ) -> None:
     package = root / atom
     xml = package / "metadata.xml"
@@ -507,11 +530,8 @@ def check_package(
             report.add("cache", cache, "Stale ebuild _md5_ cache fingerprint")
         caches_checked += 1
         report.coverage["cache"] = "partial"
-    if cache_dir.is_dir():
-        expected = {ebuild.stem for ebuild in ebuilds}
-        for cache in sorted(cache_dir.iterdir()):
-            if cache_package(cache.name) == package.name and cache.name not in expected:
-                report.add("cache", cache, "Orphan metadata cache without an ebuild")
+    for cache in sorted(orphan_caches):
+        report.add("cache", cache, "Orphan metadata cache without an ebuild")
     report.coverage["cache"] = (
         "checked-local-ebuild-fingerprints"
         if caches_checked == len(ebuilds)
@@ -723,7 +743,7 @@ def run_pkgcheck(root: Path, packages: list[str], report: Report) -> None:
 def run_local(root: Path, packages: list[str], report: Report) -> None:
     report.selected_packages = list(packages)
     report.package_coverage = {atom: dict.fromkeys(LOCAL_CHECKS, "not-run") for atom in packages}
-    preflight(root, packages)
+    orphans = preflight(root, packages)
     thin = False
     for line in read_text(root / "metadata/layout.conf", "selection").splitlines():
         key, sep, value = line.partition("=")
@@ -743,7 +763,7 @@ def run_local(root: Path, packages: list[str], report: Report) -> None:
     for atom in packages:
         local = Report(skipped=[])
         try:
-            check_package(root, atom, local, thin, manifests[atom])
+            check_package(root, atom, local, thin, manifests[atom], orphans[atom])
         except (QAReadError, OSError) as exc:
             path = exc.path if isinstance(exc, QAReadError) else exc.filename or str(root / atom)
             if isinstance(exc, QAReadError):

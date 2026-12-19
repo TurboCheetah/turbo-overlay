@@ -154,12 +154,12 @@ baseline caches merely to make this check green.
 
 Keep the integrations distinct. The verbose `qa-ebuild-info` pre-commit hook is
 informational and displays the authoritative QA status while its wrapper exits
-`0`. CI's `qa-ebuild-check --changed-since REF` keeps findings and environment
-failures nonzero, and prints `not applicable: no package targets changed` for a
-successful selection with no current targets. Shared layout, profile and eclass
-changes select all current packages. An initial push checks all packages rather
-rather than inventing a base. Each push uses a separate concurrency group to
-preserve its own diff check; runs for the same PR can still supersede each other.
+`0`. The separate `qa-ebuild.yml` workflow runs `qa-ebuild-check --changed-since REF`.
+Findings and environment failures give a nonzero exit. A clean selection with
+no current targets prints `not applicable: no package targets changed`.
+Shared layout, profile and eclass changes select all current packages, as does
+an initial push. Each QA push uses a separate concurrency group to preserve
+its own diff check. Runs for the same PR can still supersede each other.
 Keep GitHub inputs in step environment variables and replay the actual workflow
 body when changing this integration. Neither hook nor CI enables pkgcheck.
 `--pkgcheck` is a separate trusted-code opt-in. External pkgcheck/pkgcore may source

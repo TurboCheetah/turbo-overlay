@@ -101,11 +101,11 @@ passed, `1` means findings, and `2` means invalid input, unavailable tools or an
 empty scan.
 
 The `qa-ebuild-info` pre-commit hook displays the actual report but is
-informational. Its wrapper exit `0` is not package PASS. CI uses the same local
-checks as an authoritative gate for changed package inputs. Shared layout,
+informational. The separate `qa-ebuild.yml` workflow enforces the same checks
+on package changes without running the full tooling suite. Shared layout,
 profile and eclass changes select all current packages, as does an initial push
-with an all-zero `before` SHA. A tooling-only change prints
-`not applicable: no package targets changed`, never package PASS. Each push has
+with an all-zero `before` SHA. When the adapter finds no package changes, it
+prints `not applicable: no package targets changed`. Each QA push has
 its own concurrency group so later pushes do not cancel or replace its diff
 check. Superseded runs for the same PR can still be canceled. Neither integration
 enables pkgcheck. The trusted `--pkgcheck` opt-in can source ebuilds and write

@@ -1920,3 +1920,38 @@ def test_cache_maps_only_to_exact_package(tmp_path, capsys):
     status, report = run(root, capsys, "--changed-since", "HEAD")
     assert status == 1
     assert report["packages"] == ["dev-util/foo-2-bin"]
+
+
+def test_cache_targets_share_inventory_and_category_scans(tmp_path, capsys, monkeypatch):
+    root = make_overlay(tmp_path / "repo")
+    make_overlay(root, atom="dev-util/adapter-2-bin")
+    make_overlay(root, atom="net-im/adapter")
+    cache = root / "metadata/md5-cache"
+    targets = sorted(str(p) for p in cache.glob("*/*"))
+    (cache / "dev-util/adapter-2-bin-7-r1").touch()
+    scans = []
+    original = Path.iterdir
+
+    def counted(path):
+        scans.append(path)
+        return original(path)
+
+    monkeypatch.setattr(Path, "iterdir", counted)
+    status, report = run(root, capsys, *targets)
+    assert status == 1
+    assert report["packages"] == ["dev-util/adapter", "dev-util/adapter-2-bin", "net-im/adapter"]
+    assert [f["path"] for f in report["findings"]] == [str(cache / "dev-util/adapter-2-bin-7-r1")]
+    assert scans.count(root) == 1
+    assert scans.count(cache / "dev-util") == scans.count(cache / "net-im") == 1
+
+
+def test_orphan_cache_safety_is_scoped_to_selected_packages(tmp_path, capsys):
+    root = make_overlay(tmp_path / "repo")
+    make_overlay(root, atom="dev-util/other")
+    orphan = root / "metadata/md5-cache/dev-util/other-2"
+    orphan.symlink_to(tmp_path / "outside")
+    assert run(root, capsys, "dev-util/adapter")[0] == 0
+    status, report = run(root, capsys, "--all")
+    assert status == 2
+    assert not report["packages"]
+    assert str(orphan) in report["findings"][0]["message"]

@@ -317,9 +317,9 @@ def test_ci_bad_base_is_inconclusive_not_not_applicable(tmp_path, base):
     assert not (root / "INJECTED").exists()
 
 
-def ci_workflow():
+def ci_workflow(name="qa-ebuild"):
     return yaml.load(
-        (TOOLS.parents[2] / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader
+        (TOOLS.parents[2] / f".github/workflows/{name}.yml").read_text(), Loader=yaml.BaseLoader
     )
 
 
@@ -364,7 +364,7 @@ def concurrency_value(template, context):
     return re.sub(r"\$\{\{(.*?)\}\}", lambda match: str(value(match[1])), template)
 
 
-def ci_concurrency(event, run_id, ref="refs/heads/master", workflow="ci"):
+def ci_concurrency(event, run_id, ref="refs/heads/master", workflow="qa-ebuild"):
     context = {"workflow": workflow, "event_name": event, "run_id": run_id, "ref": ref}
     concurrency = ci_workflow()["concurrency"]
     return (
@@ -472,7 +472,7 @@ def ci_step():
     workflow = ci_workflow()
     return next(
         step
-        for step in workflow["jobs"]["overlay-tools"]["steps"]
+        for step in workflow["jobs"]["qa-ebuild"]["steps"]
         if step["name"] == "Read-only QA for changed packages"
     )
 
@@ -637,25 +637,31 @@ def test_precommit_public_runner_displays_findings_on_success(tmp_path, encoding
     assert snapshot(root) == before
 
 
-def test_workflow_config_keeps_tooling_gates_and_full_history():
-    workflow = yaml.load(
-        (TOOLS.parents[2] / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader
-    )
+def test_package_workflow_skips_tooling_suite_and_keeps_full_history():
+    qa = ci_workflow()
+    tooling = ci_workflow("ci")
     for event in ["push", "pull_request"]:
-        paths = workflow["on"][event]["paths"]
-        assert {
+        package_paths = {
             "*/*/*",
             "*/*/files/**",
             "metadata/md5-cache/**",
             "metadata/layout.conf",
             "profiles/**",
             "eclass/**",
-            ".agents/skills/overlay-tools/**",
-        }.issubset(paths)
-    steps = workflow["jobs"]["overlay-tools"]["steps"]
+        }
+        assert package_paths <= set(qa["on"][event]["paths"])
+        tooling_paths = tooling["on"][event]["paths"]
+        assert package_paths.isdisjoint(tooling_paths)
+        assert ".agents/skills/overlay-tools/**" in tooling_paths
+        assert ".github/workflows/qa-ebuild.yml" in tooling_paths
+    gates = {"ruff check", "ruff format", "ty", "pytest"}
+    assert gates <= {step["name"] for step in tooling["jobs"]["overlay-tools"]["steps"]}
+    assert set(qa["jobs"]) == {"qa-ebuild"}
+    steps = qa["jobs"]["qa-ebuild"]["steps"]
     assert steps[0]["with"]["fetch-depth"] == "0"
     assert steps[0]["with"]["persist-credentials"] == "false"
-    assert {"ruff check", "ruff format", "ty", "pytest"}.issubset({step["name"] for step in steps})
+    assert gates.isdisjoint(step["name"] for step in steps)
+    assert any("--no-dev" in step.get("run", "") for step in steps)
     step = ci_step()
     assert step["env"] == {
         "QA_EVENT_NAME": "${{ github.event_name }}",

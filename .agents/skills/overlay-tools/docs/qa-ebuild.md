@@ -209,7 +209,11 @@ are still explicitly inconclusive.
 The wrapper's success means only that this informational hook does not block a
 commit. Use `qa-ebuild` for the authoritative direct CLI contract.
 
-CI runs `qa-ebuild-check --changed-since REF` without the informational flag.
+The `qa-ebuild.yml` workflow runs `qa-ebuild-check --changed-since REF` with
+runtime dependencies only. Package changes trigger this workflow independently
+of `ci.yml`, which runs lint, formatting, type checks and pytest for tooling and
+CI configuration changes. Edits to `qa-ebuild.yml` trigger both workflows so the
+tooling suite can replay the updated QA step.
 Selection uses the same filename mapping as the hook. When Git selection finds
 no current targets and no incomplete removals, it prints
 `not applicable: no package targets changed` and exits `0`, with no package PASS
@@ -223,9 +227,8 @@ The workflow checks out full history and passes GitHub's PR base SHA or push
 directly to that base, not a merge base. An all-zero push `before` means the first
 push and runs `--initial` to check every current package. It does not create an
 empty-tree object or alter Git. Neither integration opts into external pkgcheck.
-Existing ruff, formatting, type and pytest CI gates remain in place.
 
-Each push run uses a concurrency group containing its workflow name, event name
+Each QA push uses a concurrency group containing its workflow name, event name
 and `github.run_id`. A later push therefore neither cancels its running check nor
 replaces it in the same concurrency group's pending queue. This matters because
 push B compares against push A's tip: B's diff need not contain A's package
