@@ -280,7 +280,7 @@ def snapshot_pr(pr, deadline=None):
                 "at": r["submittedAt"],
                 "body_hash": digest(r["body"]),
             }
-            for r in pr["latestReviews"]
+            for r in pr.get("latestReviews") or []
             if r.get("author") and r["author"]["login"] in BOT_LOGINS
         ),
         key=lambda r: (r["bot"], r["at"] or ""),
@@ -293,7 +293,7 @@ def snapshot_pr(pr, deadline=None):
                 "status": c.get("status") or c.get("state"),
                 "conclusion": c.get("conclusion"),
             }
-            for c in pr["statusCheckRollup"]
+            for c in pr.get("statusCheckRollup") or []
         ],
         key=lambda c: (str(c["name"]), str(c["status"]), str(c["conclusion"])),
     )

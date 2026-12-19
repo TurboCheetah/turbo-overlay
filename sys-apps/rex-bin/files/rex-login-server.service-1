@@ -1,0 +1,27 @@
+[Unit]
+Description=Rex Login Server
+Documentation=https://www.superlogical.com/rex
+Wants=network-online.target
+After=network-online.target systemd-user-sessions.service
+Conflicts=rex.service rex.socket
+After=rex.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecReload=/bin/sh -c "kill -HUP ${MAINPID}"
+Environment=REX_RUNTIME_DIR=/run/rex
+Environment=GODEBUG=
+ExecStart=/usr/bin/rex login-server --listen unix:///run/rex/login-server.sock --accounts /etc/rex/accounts.jsonc --runtime-root /run/rex --log-format text --pam-service rex-login-server
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+RestartSec=5s
+RuntimeDirectory=rex
+RuntimeDirectoryMode=0755
+KillMode=process
+OOMPolicy=continue
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

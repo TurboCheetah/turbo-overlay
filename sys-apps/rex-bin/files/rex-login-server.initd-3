@@ -1,0 +1,155 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh disable=SC2034
+# Copyright 2026 Gentoo Authors
+# Distributed under the terms of the GNU General Public License v2
+
+name="Rex Login Server"
+description="Rex terminal multiplexer: login server, one Rex server per account"
+
+extra_started_commands="reload"
+description_reload="Reload /etc/rex/accounts.jsonc (SIGHUP; keeps authorized sessions, closes revoked ones)"
+
+supervisor="supervise-daemon"
+# Keep respawn_period strictly greater than the total retry-delay budget
+# across respawn_max attempts (including supervise-daemon's default 128ms
+# respawn-delay-step) so the counter cannot reset before respawn_max is hit.
+respawn_delay="${respawn_delay:-5}"
+respawn_max="${respawn_max:-5}"
+respawn_period="${respawn_period:-60}"
+
+# Set to "no" by the ebuild when built with USE="-pam".
+rex_pam="yes"
+
+command="/usr/bin/rex"
+# /etc/conf.d/rex-login-server is sourced before this file and normally sets
+# command_args. The fallback keeps the service usable without it.
+command_args="${command_args:-login-server --listen unix:///run/rex/login-server.sock --accounts /etc/rex/accounts.jsonc --runtime-root /run/rex --log-format text --pam-service rex-login-server}"
+if [ "${rex_pam}" = "no" ]; then
+	case " ${command_args} " in
+		*" --pam="*|*" --pam "*) ;;
+		*) command_args="${command_args} --pam=false" ;;
+	esac
+fi
+# Runs as root: it has to start a server as each account that logs in.
+# Clear GODEBUG so removed Go runtime flags in the host environment cannot
+# prevent Rex from starting.
+supervise_daemon_args="${supervise_daemon_args:--e REX_RUNTIME_DIR=/run/rex -e GODEBUG=}"
+
+# 0027 keeps /var/log/rex-login-server.log non-world-readable under
+# OpenRC (parallel to rex.initd-2's umask for the shared server).
+umask="${umask:-0027}"
+
+# Root-owned location: this service writes its log as root, so the path must
+# not sit in a directory the rex account can modify (symlink replacement).
+# Set default log files only when no logger is configured; supervise-daemon
+# ignores output_logger/error_logger whenever output_log/error_log are set.
+[ -n "${output_logger}" ] || output_log="${output_log:-/var/log/rex-login-server.log}"
+[ -n "${error_logger}" ] || error_log="${error_log:-${output_log:-/var/log/rex-login-server.log}}"
+
+# Each account's server keeps running when the login server stops.
+retry="${retry:-TERM/30/KILL/5}"
+
+depend() {
+	need localmount
+	after net
+	use logger
+}
+
+# Verify /run/rex-login-server.pid refers to the legacy pre-1.0 login server
+# (not a reused PID or a per-account Rex server). Allows the pre-upgrade
+# /usr/bin/rex binary to have been replaced on disk (" (deleted)") and skips
+# global Rex flags before the "login-server" subcommand.
+legacy_pid_matches() {
+	[ -r /run/rex-login-server.pid ] || return 1
+	legacy_pid=$(cat /run/rex-login-server.pid 2>/dev/null)
+	case "${legacy_pid}" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ -r "/proc/${legacy_pid}/cmdline" ] || return 1
+	legacy_exe=$(readlink "/proc/${legacy_pid}/exe" 2>/dev/null) || return 1
+	case "${legacy_exe}" in
+		"${command}"|"${command} (deleted)") ;;
+		*) return 1 ;;
+	esac
+	legacy_uid=$(awk '/^Uid:/ { print $2; exit }' "/proc/${legacy_pid}/status" 2>/dev/null)
+	[ "${legacy_uid}" = "0" ] || return 1
+	legacy_subcmd=$(tr '\0' '\n' < "/proc/${legacy_pid}/cmdline" 2>/dev/null | awk '
+		NR == 1 { next }
+		skip { skip = 0; next }
+		$0 == "-S" || $0 == "--server" || $0 == "-C" || $0 == "--client" || $0 == "--timeout" || $0 == "--color" { skip = 1; next }
+		$0 == "--" { next }
+		/^-/ { next }
+		{ print; exit }
+	')
+	[ "${legacy_subcmd}" = "login-server" ]
+}
+
+start_pre() {
+	if service_started rex; then
+		eerror "rex (shared server) is running; stop it before starting rex-login-server"
+		return 1
+	fi
+
+	case " ${command_args} " in
+		*" --accounts /etc/rex/accounts.jsonc "*)
+			if [ ! -r /etc/rex/accounts.jsonc ]; then
+				eerror "/etc/rex/accounts.jsonc is missing"
+				return 1
+			fi
+			;;
+	esac
+
+	# Guard against a leftover pidfile from pre-1.0 start-stop-daemon installs.
+	if [ -f /run/rex-login-server.pid ]; then
+		if legacy_pid_matches; then
+			eerror "A legacy rex-login-server process from /run/rex-login-server.pid is still running; stop it first"
+			return 1
+		fi
+		if [ ! -d "/proc/$$" ]; then
+			eerror "Cannot verify legacy /run/rex-login-server.pid without /proc; stop it manually first"
+			return 1
+		fi
+		rm -f /run/rex-login-server.pid
+	fi
+
+	# Root-owned: --runtime-root holds the root-only login socket and the
+	# per-account runtime directories, which the login server creates itself.
+	checkpath --directory --owner root:root --mode 0755 /run/rex || return 1
+}
+
+stop() {
+	# Handle stopping/restarting a running pre-1.0 start-stop-daemon instance
+	# after Portage replaces an unmodified init script in place.
+	if [ -f /run/rex-login-server.pid ]; then
+		if legacy_pid_matches; then
+			ebegin "Stopping legacy ${name:-${RC_SVCNAME}}"
+			start-stop-daemon --stop --pidfile /run/rex-login-server.pid --retry "${retry}"
+			rc=$?
+			[ "${rc}" -eq 0 ] && rm -f /run/rex-login-server.pid
+			eend "${rc}"
+			return "${rc}"
+		fi
+		if [ ! -d "/proc/$$" ]; then
+			eerror "Cannot verify legacy /run/rex-login-server.pid without /proc; stop it manually"
+			return 1
+		fi
+		rm -f /run/rex-login-server.pid
+	fi
+	default_stop
+}
+
+reload() {
+	ebegin "Reloading ${RC_SVCNAME} (accounts file)"
+	if [ -f /run/rex-login-server.pid ]; then
+		if legacy_pid_matches; then
+			kill -HUP "${legacy_pid}"
+		else
+			eerror "Legacy /run/rex-login-server.pid does not match a running rex login-server"
+			eend 1
+			return 1
+		fi
+	else
+		supervise-daemon "${RC_SVCNAME}" --signal HUP
+	fi
+	eend $?
+}

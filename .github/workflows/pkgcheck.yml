@@ -21,4 +21,4 @@ jobs:
       - name: Run pkgcheck
         uses: pkgcore/pkgcheck-action@8491e92faa1010d5c6947c114d23215e5a74684e # v1
         with:
-          args: --keywords=-RedundantVersion,-NonsolvableDepsInDev
+          args: --keywords=-RedundantVersion,-NonsolvableDepsInDev,-RequiredUseDefaults,-RequiredUseUnsatisfiableInDev

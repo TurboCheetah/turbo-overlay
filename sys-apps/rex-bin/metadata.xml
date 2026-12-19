@@ -16,6 +16,7 @@
 		channel.
 	</longdescription>
 	<use>
-		<flag name="pam">Install the PAM policy for the Rex login server and depend on <pkg>sys-libs/pam</pkg> (the binary loads libpam at run time)</flag>
+		<flag name="pam">Install the PAM policy for the Rex login server and depend
+			on <pkg>sys-libs/pam</pkg> (the binary loads libpam at run time)</flag>
 	</use>
 </pkgmetadata>

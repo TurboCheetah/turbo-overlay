@@ -76,10 +76,6 @@ def cubic_clean_followup(number, head, reviewed):
 def inspect(number, expected_head, *, agent_reviewed=False):
     pr = gh("api", f"repos/{REPO}/pulls/{number}")
     reasons = []
-    if pr["base"]["ref"] != "master" or pr["base"]["repo"]["full_name"] != REPO:
-        reasons.append("unexpected target repository or branch")
-    if pr["user"]["login"] not in ALLOWED or (pr["head"]["repo"] or {}).get("full_name") != REPO:
-        reasons.append("not an authorized same-repository author/head; manual approval required")
     # GitHub computes `mergeable` asynchronously and returns null until it
     # finishes; re-poll briefly so a first-read null does not false-block.
     attempts = 0
@@ -87,6 +83,13 @@ def inspect(number, expected_head, *, agent_reviewed=False):
         time.sleep(2)
         pr = gh("api", f"repos/{REPO}/pulls/{number}")
         attempts += 1
+    # Target, author and head-repo gates must apply to the freshest response,
+    # not the first read: the PR can be retargeted or its head repo changed
+    # during the re-poll above.
+    if pr["base"]["ref"] != "master" or pr["base"]["repo"]["full_name"] != REPO:
+        reasons.append("unexpected target repository or branch")
+    if pr["user"]["login"] not in ALLOWED or (pr["head"]["repo"] or {}).get("full_name") != REPO:
+        reasons.append("not an authorized same-repository author/head; manual approval required")
     # The poll can observe a PR after it becomes draft or closed; the open/
     # draft gates must apply to the freshest response, not the first read.
     if pr["state"] != "open" or pr.get("draft"):
@@ -103,7 +106,7 @@ def inspect(number, expected_head, *, agent_reviewed=False):
     details = gh(
         "pr", "view", str(number), "-R", REPO, "--json", "statusCheckRollup,reviewDecision"
     )
-    checks = details["statusCheckRollup"]
+    checks = details.get("statusCheckRollup") or []
     if not checks or not any(c.get("workflowName") in {"ci", "pkgcheck"} for c in checks):
         reasons.append("no completed repository CI or pkgcheck workflow")
     for c in checks:
@@ -133,8 +136,15 @@ def inspect(number, expected_head, *, agent_reviewed=False):
             latest[user] = review
         # GitHub keeps a request for changes in force across later commits until
         # the reviewer approves or it is dismissed; comments do not clear it.
-        if review["state"] in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+        # Each review object carries its own current state, so a DISMISSED entry
+        # is a different review that is no longer in force itself — it must not
+        # clear an earlier review still in CHANGES_REQUESTED state. Dismissing
+        # the CHANGES_REQUESTED review itself flips that object's state to
+        # DISMISSED, so it never activates a block here.
+        if review["state"] == "CHANGES_REQUESTED":
             verdicts[login] = review["state"]
+        elif review["state"] == "APPROVED":
+            verdicts.pop(login, None)
     for login, state in sorted(verdicts.items()):
         if state == "CHANGES_REQUESTED":
             reasons.append(f"changes requested by {login} and not approved or dismissed")
