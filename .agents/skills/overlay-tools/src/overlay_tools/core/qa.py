@@ -701,6 +701,7 @@ def check_manifest(
                 relative = path.relative_to(files)
                 if any(part.startswith(".") or part == "CVS" for part in relative.parts):
                     continue
+                # Portage tests the entire relative path in manifest2AuxfileFilter.
                 if not str(relative).startswith("digest-") and path.is_file():
                     local.append(("AUX", str(relative)))
         for kind, name in local:

@@ -124,7 +124,9 @@ inputs. Use explicit targets or `--all` instead, neither of which invokes Git.
   listed supported hash. Local files without a required record, listed files
   that do not exist, duplicate records and malformed records are findings.
   Hidden package files and AUX paths with hidden components, CVS directories
-  or a leading `digest-` do not require records. Path checks still apply.
+  or a leading `digest-` do not require records. Portage applies this prefix
+  to the whole path relative to `files/`, so `digest-x/foo.patch` is exempt
+  while `subdir/digest-foo.patch` needs a record. Path checks still apply.
   This works for packages with an empty or absent SRC_URI as well.
 - `thin-manifests = true` in `metadata/layout.conf` does not require absent local
   records. Any local records that are present still get size/hash checks.
@@ -297,7 +299,7 @@ full Manifests as `missing-manifest`. No interrupted scan becomes a PASS.
 
 - `0`: at least one package examined; selected local checks passed. Advisory
   findings may remain.
-- `1`: local findings or a pkgcheck findings exit.
+- `1` indicates local error findings or a pkgcheck findings exit.
 - `2`: invalid input, environment failure, empty selection or inconclusive work.
 
 These checks do not repair files, change version retention, run Portage phases,

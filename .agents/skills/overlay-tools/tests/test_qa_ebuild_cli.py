@@ -1996,11 +1996,16 @@ def test_manifest_omits_portage_ignored_files_but_still_validates_paths(tmp_path
         "files/.dir/file",
         "files/CVS/Entries",
         "files/digest-adapter-1",
+        "files/digest-x/foo.patch",
     ):
         path = package / name
         path.parent.mkdir(exist_ok=True)
         path.touch()
     assert run(root, capsys, "--all")[0] == 0
+    (package / "files/subdir").mkdir()
+    (package / "files/subdir/digest-foo.patch").touch()
+    status, report = run(root, capsys, "--all")
+    assert status == 1 and report["findings"][0]["message"] == "Missing AUX Manifest record"
     (package / "files/.escape").symlink_to(tmp_path / "outside")
     assert run(root, capsys, "--all")[0] == 2
 
