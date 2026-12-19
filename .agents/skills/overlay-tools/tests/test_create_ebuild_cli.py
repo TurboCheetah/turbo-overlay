@@ -2912,6 +2912,8 @@ def test_rollback_prerequisite_failure_leaves_no_artifacts(overlay, monkeypatch,
 
     if failure == "dup":
         monkeypatch.setattr(create.os, "dup", unavailable)
+        # Exhaustion also prevents listing the staging directory during rollback.
+        monkeypatch.setattr(create.os, "listdir", unavailable)
     else:
         monkeypatch.setattr(create.ctypes, "CDLL", unavailable)
     assert invoke(arguments(overlay, "--write")) == 1

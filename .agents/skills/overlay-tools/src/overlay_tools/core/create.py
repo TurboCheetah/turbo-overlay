@@ -469,6 +469,7 @@ def write_plan(plan: CreatePlan) -> None:
                 cleanup_errors.append(f"{directory_path} identity unknown; left untouched")
             if category_owned and category_identity is None:
                 cleanup_errors.append(f"{plan.root / category} identity unknown; left untouched")
+        scan_error = None
         if failure is not None and stage_fd is not None:
             for filename, expected in created_files.items():
                 try:
@@ -485,7 +486,7 @@ def write_plan(plan: CreatePlan) -> None:
                 finally:
                     cleanup_close(scan_fd, directory_path, cleanup_errors)
             except OSError as exc:
-                cleanup_errors.append(f"{directory_path}: cannot inspect residual entries: {exc}")
+                scan_error = f"{directory_path}: cannot inspect residual entries: {exc}"
         for filename, pin in pins.items():
             cleanup_close(pin, directory_path / filename, cleanup_errors)
         if stage_fd is not None:
@@ -495,6 +496,7 @@ def write_plan(plan: CreatePlan) -> None:
                 try:
                     if same_entry(category_fd, directory, stage_identity):
                         os.rmdir(directory, dir_fd=category_fd)
+                        scan_error = None  # Successful removal confirms there are no entries.
                         # Sync removal without misreporting the removed directory
                         # as a residual when its parent's fsync fails.
                         try:
@@ -508,6 +510,8 @@ def write_plan(plan: CreatePlan) -> None:
                 except OSError as exc:
                     cleanup_errors.append(f"{directory_path}: {exc}")
             cleanup_close(category_fd, plan.root / category, cleanup_errors)
+        if scan_error:
+            cleanup_errors.append(scan_error)
         if failure is not None and category_identity is not None:
             try:
                 if same_entry(root_fd, category, category_identity):
