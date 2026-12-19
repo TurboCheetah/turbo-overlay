@@ -83,15 +83,19 @@ complete lists and configuration. See the [context guide](.agents/skills/overlay
 ```bash
 # --build (re)builds the stage3 image from scratch; omit it to reuse the image
 .agents/skills/overlay-tools/bin/test-ebuild --build \
-  --expect usr/bin/t3code \
-  dev-util/t3code-nightly-bin/t3code-nightly-bin-0.0.43_pre202609272344.ebuild
+  --package-checks \
+  dev-util/t3code-openrc/t3code-openrc-1-r6.ebuild
 
 # Test a PR checkout instead of this repo
 .agents/skills/overlay-tools/bin/test-ebuild --overlay-path /path/to/pr-checkout \
   category/package/package-version.ebuild
 ```
 
-Installs build dependencies, then runs fetch/Manifest validation and
+Use `--package-checks` for exact revisions in `metadata/test-assertions.json`.
+See [staged assertions](.agents/skills/overlay-tools/docs/staged-assertions.md)
+for explicit file type, mode, executable and symlink checks.
+
+The runner installs build dependencies, then runs fetch/Manifest validation and
 unpack→install; it does not install runtime dependencies or run the app. Only use it on trusted ebuilds.
 
 ### T3 Code update ownership
