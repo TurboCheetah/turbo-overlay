@@ -392,6 +392,10 @@ def write_plan(plan: CreatePlan) -> None:
         stage_fd = os.open(stage, DIRECTORY_FLAGS, dir_fd=category_fd)
         if identity(os.fstat(stage_fd)) != stage_identity:
             raise ValueError("private staging directory changed during creation")
+        # Exercise NOREPLACE on this filesystem while rollback only needs rmdir.
+        prepared = stage + ".ready"
+        rename_exclusive(category_fd, stage, prepared)
+        stage = prepared
         for filename, content in plan.artifacts.items():
             fd = os.open(
                 filename,
@@ -403,16 +407,20 @@ def write_plan(plan: CreatePlan) -> None:
             artifact_path = plan.root / category / stage / filename
             try:
                 # Keep the inode allocated until rollback can no longer unlink it.
-                pins[filename] = os.dup(fd)
                 created_files[filename] = identity(os.fstat(fd))
+                try:
+                    pins[filename] = os.dup(fd)
+                except OSError:
+                    pins[filename] = fd
+                    raise
                 output = os.fdopen(fd, "w", encoding="utf-8", newline="\n")
                 output.write(content)
                 output.flush()
                 os.fsync(output.fileno())
             finally:
                 if output is None:
-                    # fstat/fdopen failed before the file object took ownership.
-                    cleanup_close(fd, artifact_path, cleanup_errors)
+                    if pins.get(filename) != fd:
+                        cleanup_close(fd, artifact_path, cleanup_errors)
                 else:
                     try:
                         output.close()

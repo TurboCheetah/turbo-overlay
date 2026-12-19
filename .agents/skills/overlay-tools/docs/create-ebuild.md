@@ -39,6 +39,8 @@ Pass an existing overlay root explicitly, even when running from that root:
 
 Preview prints the exact proposed paths, complete ebuild and XML, missing
 artifacts, and follow-up commands. It creates no directories or files.
+Set `NO_COLOR=1` for plain terminal output. Rich treats an empty `NO_COLOR`
+as unset.
 `--dry-run` makes the default explicit. Add `--write` to the same command to
 create the package. `--write` and `--dry-run` are mutually exclusive.
 There is no overwrite flag. Any existing package target, including an empty

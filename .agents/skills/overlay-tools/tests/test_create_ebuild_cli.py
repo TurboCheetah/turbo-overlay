@@ -2862,7 +2862,7 @@ def test_terminal_preview_preserves_source_and_respects_no_color(overlay, monkey
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.setenv("COLUMNS", "36")
-    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("NO_COLOR", "")
     args = arguments(overlay, "--description", "[bold]example[/bold]")
     assert invoke(args) == 0
     styled = capsys.readouterr().out
@@ -2897,3 +2897,24 @@ def test_rollback_rechecks_ownership_after_claim(overlay, monkeypatch, capsys):
     artifact = next(category.glob(".create-ebuild-*/*.ebuild"))
     assert str(artifact) in error and "publication failed" in error
     assert artifact.read_text() == "replacement"
+
+
+@pytest.mark.parametrize("failure", ["dup", "renameat2"])
+def test_rollback_prerequisite_failure_leaves_no_artifacts(overlay, monkeypatch, capsys, failure):
+    import errno
+
+    from overlay_tools.core import create
+
+    def unavailable(*args, **kwargs):
+        if failure == "dup":
+            raise OSError(errno.EMFILE, "cannot duplicate descriptor")
+        return object()  # libc without renameat2
+
+    if failure == "dup":
+        monkeypatch.setattr(create.os, "dup", unavailable)
+    else:
+        monkeypatch.setattr(create.ctypes, "CDLL", unavailable)
+    assert invoke(arguments(overlay, "--write")) == 1
+    error = capsys.readouterr().err
+    assert ("cannot duplicate" if failure == "dup" else "renameat2") in error
+    assert "cleanup incomplete" not in error and not (overlay / "dev-util").exists()
