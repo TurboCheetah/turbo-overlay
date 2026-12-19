@@ -4,6 +4,8 @@ on:
   push:
     branches: [master]
     paths:
+      - metadata/test-assertions.json
+      - dev-util/t3code-openrc/**
       - .agents/skills/overlay-tools/**
       - .github/workflows/ci.yml
       - .github/workflows/qa-ebuild.yml
@@ -11,6 +13,8 @@ on:
   pull_request:
     branches: [master]
     paths:
+      - metadata/test-assertions.json
+      - dev-util/t3code-openrc/**
       - .agents/skills/overlay-tools/**
       - .github/workflows/ci.yml
       - .github/workflows/qa-ebuild.yml

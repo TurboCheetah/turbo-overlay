@@ -180,9 +180,8 @@ not a host `emerge` and does not test runtime dependencies.
 ```bash
 .agents/skills/overlay-tools/bin/test-ebuild --build \
   --overlay-path /path/to/pr-checkout \
-  --expect opt/t3code-nightly-bin/t3code \
-  --expect usr/bin/t3code \
-  dev-util/t3code-nightly-bin/t3code-nightly-bin-0.0.43_pre202609272344.ebuild
+  --package-checks \
+  dev-util/t3code-openrc/t3code-openrc-1-r6.ebuild
 ```
 
 **Options:**
@@ -193,6 +192,16 @@ not a host `emerge` and does not test runtime dependencies.
 | `--overlay-path PATH` | Overlay checkout to mount read-only (default: this repo) |
 | `--build` | Rebuild the image with a fresh stage3 and Portage snapshot |
 | `--expect STAGED_PATH` | Require a relative path in the install image (repeatable) |
+| `--package-checks` | Apply the mounted checkout's checks for this exact revision |
+| `--expect-executable PATH` | Check the resolved regular file for execute bits |
+| `--expect-type TYPE:PATH` | Check the entry itself for file, directory or symlink |
+| `--expect-mode MODE:PATH` | Require exact octal permissions on the resolved target |
+| `--expect-link-target PATH=TARGET` | Compare the stored symlink text literally |
+| `--expect-resolved-link PATH` | Resolve the symlink inside the staged image |
+
+Use the exit code for automation. Interactive runs show the target, requested
+check count and Docker result. Update `metadata/test-assertions.json` when
+adding or dropping a covered revision.
 
 Build once (`--build`); subsequent calls reuse the local Docker image and exit 2
 if it is missing. `docker/run-ebuild` is mounted from the checkout on each run,
@@ -215,6 +224,14 @@ overlay, missing Docker, image not built or failed to build, or container setup
 failure (repos.conf, overlay registration), `127` = `uv` is not installed. Other
 non-zero codes come from `docker run` itself (e.g. `137` if the container is
 killed).
+
+For executable permissions, entry types, exact modes, stored link text or
+image-rooted resolved links, read
+[the staged assertion guide](docs/staged-assertions.md). Add `--package-checks`
+only when the exact versioned atom has reviewed builtin assertions in
+`metadata/test-assertions.json`. It does not discover or execute repository
+scripts. These checks never launch staged payloads and do not change legacy
+`--expect` final dangling-link presence semantics.
 
 ### Review new PRs
 
