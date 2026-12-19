@@ -44,6 +44,11 @@ ebuild path/to/ebuild clean setup unpack prepare configure compile install
 
 Located at `.agents/skills/overlay-tools/`. Requires [uv](https://github.com/astral-sh/uv).
 
+Inspect checkout identity, inventory and exclusions with
+`.agents/skills/overlay-tools/bin/overlay-info --overlay-path . --json`.
+Check truncation counts before relying on a list or value. Add `--full` for
+complete lists and configuration. See the [context guide](.agents/skills/overlay-tools/docs/overlay-info.md).
+
 ### Check for Updates
 
 ```bash

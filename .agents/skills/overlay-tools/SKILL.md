@@ -6,6 +6,7 @@ metadata:
   audience: maintainers
   workflow: gentoo-overlay
 aliases:
+  - overlay-info
   - check-updates
   - update-ebuild
   - test-ebuild
@@ -16,6 +17,21 @@ aliases:
 Maintenance tools for turbo-overlay Gentoo packages.
 
 ## Commands
+
+### overlay-info
+
+Start here to identify the checkout and inspect inventory, update exclusions,
+and suggested verification commands. Use the launcher from a trusted checkout.
+It reads current files and never runs the suggested commands.
+
+```bash
+.agents/skills/overlay-tools/bin/overlay-info --overlay-path /path/to/checkout --json
+```
+
+Read `checkout.git.status`, list `truncated` counts and `string_truncations`
+before acting on the summary. Request `--json --full` for exact values, masks
+and complete configuration when needed. Omit `--json` for an interactive view.
+See [the context guide](docs/overlay-info.md) for limits and one-time setup.
 
 ### check-updates
 

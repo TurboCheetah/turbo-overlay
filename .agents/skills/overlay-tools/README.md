@@ -4,7 +4,9 @@ Shared Python library for turbo-overlay maintenance scripts.
 
 ## Installation
 
-Prepare the tools environment once from the repository root with
+`check-updates`, `update-ebuild` and `test-ebuild` use `uv run` to manage their
+environment automatically. Before using `overlay-info`, prepare the environment
+once from the repository root with
 `uv sync --locked --group dev --project .agents/skills/overlay-tools`.
 
 **Prerequisite**: Install [uv](https://github.com/astral-sh/uv)
@@ -173,6 +175,17 @@ overlay-tools/
 │       └── versions.py         # Version handling
 └── tests/
 ```
+
+## Checkout context
+
+From the repository root, use
+`.agents/skills/overlay-tools/bin/overlay-info --overlay-path /path/to/checkout --json`
+to inspect current inventory, policy, configuration and Git identity without a
+persistent cache.
+Read [the context guide](docs/overlay-info.md) for summary truncation, unchecked
+Git state and the opt-in `--full` configuration/mask dump. Provision the tools
+environment first; inspection does not sync dependencies. This output is context,
+not a QA or build verdict.
 
 ## Environment Variables
 
