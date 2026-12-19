@@ -8,6 +8,7 @@ metadata:
 aliases:
   - overlay-info
   - check-updates
+  - create-ebuild
   - update-ebuild
   - test-ebuild
   - qa-ebuild
@@ -91,6 +92,22 @@ so `--channel X` drops them and `--exclude-channel X` keeps them. A filter that
 matches no package warns on stderr and exits `2`.
 
 **Exit Codes:** `0` = updates available, `1` = errors, `2` = all up-to-date
+
+### create-ebuild
+
+For first-time binary packaging, read [the creator guide](docs/create-ebuild.md).
+Run `.agents/skills/overlay-tools/bin/create-ebuild` from the repository root
+with an explicit `--overlay-path` and one of `binary-direct`, `binary-deb` or
+`binary-appimage-intact`. Preview first. Stdout is a combined report with both
+files and follow-up steps. Never redirect it into an ebuild or XML file.
+Repeat with `--write` only when package creation is requested. Before automation,
+verify a bump changes the download URL or pin the atom in
+`metadata/update-exclusions.json`.
+Supply maintainer identity and release/license data instead of inferring them.
+Treat generated files as incomplete starters. Review layout, dependencies
+and redistribution rights before manually generating a Manifest or running
+trusted phases. Existing packages are never overwritten; writes require Linux
+`renameat2(RENAME_NOREPLACE)` support.
 
 ### update-ebuild
 

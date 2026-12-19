@@ -65,6 +65,12 @@ complete lists and configuration. See the [context guide](.agents/skills/overlay
 .agents/skills/overlay-tools/bin/check-updates --json
 ```
 
+### Create a Binary Package
+
+Use [create-ebuild](.agents/skills/overlay-tools/docs/create-ebuild.md) to
+preview a new binary ebuild and metadata.xml. Only `--write` creates files.
+Review the starter before generating its Manifest and cache.
+
 ### Bump Package Version
 
 ```bash
