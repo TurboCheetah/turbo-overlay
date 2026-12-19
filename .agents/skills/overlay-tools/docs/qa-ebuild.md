@@ -6,7 +6,9 @@ The launchers require a trusted `python3` 3.11+ on `PATH`, `/usr/bin/env` with
 `-S` support, and the provisioned overlay-tools `.venv`. Bash is required only
 for syntax checks. They do not run uv or resolve/install dependencies. Initialize
 explicitly once with `uv sync --locked --group dev` in the tools directory.
-A missing environment exits 2. Python 3.11+ is required by the shared package,
+With a missing environment, `qa-ebuild` and the CI adapter exit `2`.
+The `qa-ebuild-check --informational` hook reports authoritative exit `2`
+while returning `0`. Python 3.11+ is required by the shared package,
 whose existing `core/__init__.py` imports `packaging` even though QA itself uses
 only the standard library. Both QA launchers start Python in isolated mode and
 disable bytecode writes. They ignore the working directory, inherited
@@ -72,7 +74,8 @@ Edits to top-level package files such as `REPIN.md` and `DESIGN.md` select their
 package because full Manifests cover them as MISC records.
 Changes to layout configuration, profiles or eclasses select all
 current packages because they can affect shared behavior. Cache changes map to
-current package atoms. Untracked files do not select packages through Git diff;
+current package atoms. A changed cache still present without its owning
+package is an error. Untracked files do not select packages through Git diff;
 `skipped` lists them. Use explicit targets or `--all` to include a new package.
 Untracked files inside an already selected package receive the applicable local
 checks, not blanket content validation. Every selected package-tree path receives
@@ -120,6 +123,8 @@ inputs. Use explicit targets or `--all` instead, neither of which invokes Git.
 - Full Manifests validate local EBUILD, AUX and MISC records, byte sizes and every
   listed supported hash. Local files without a required record, listed files
   that do not exist, duplicate records and malformed records are findings.
+  Hidden package files and AUX paths with hidden components, CVS directories
+  or a leading `digest-` do not require records. Path checks still apply.
   This works for packages with an empty or absent SRC_URI as well.
 - `thin-manifests = true` in `metadata/layout.conf` does not require absent local
   records. Any local records that are present still get size/hash checks.
@@ -134,7 +139,9 @@ inputs. Use explicit targets or `--all` instead, neither of which invokes Git.
   unsupported XML encoding declarations are metadata findings, not crashes.
 - Every ebuild needs its corresponding md5-cache file. Cache fields must use
   key/value syntax without duplicate keys. The `_md5_` field must match the
-  ebuild's bytes. Missing or malformed fingerprints count as unchecked.
+  ebuild's bytes. Missing or malformed fingerprints are error findings
+  (exit `1` for a completed scan) and count as unchecked. An ebuild filename
+  must match its package directory before QA can credit its cache.
   A mix of checked and unchecked fingerprints gives partial coverage.
   Cache ownership uses the complete Gentoo version suffix. Cache files without
   a corresponding ebuild are findings.
@@ -219,7 +226,7 @@ no current targets and no incomplete removals, it prints
 `not applicable: no package targets changed` and exits `0`, with no package PASS
 claim. Skipped unrelated and fully removed package paths remain visible.
 Invalid input, unresolved bases, missing Git, missing environment or unavailable
-Bash during a scan remain nonzero. Findings exit `1`; inconclusive scans exit `2`.
+Bash during a scan remain nonzero. Error findings exit `1`. Inconclusive scans exit `2`.
 An empty `--initial` scan also exits `2`.
 
 The workflow checks out full history and passes GitHub's PR base SHA or push

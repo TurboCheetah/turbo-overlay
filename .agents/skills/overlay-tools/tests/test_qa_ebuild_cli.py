@@ -298,7 +298,7 @@ def test_symlink_escape_is_rejected_before_checks(tmp_path, capsys, location):
     assert outside.read_text() == "secret\n"
 
 
-@pytest.mark.parametrize("name", ["../../outside", "/etc/passwd", "../metadata.xml"])
+@pytest.mark.parametrize("name", ["../../outside", "/etc/passwd", "../metadata.xml", "bad\x00path"])
 def test_hostile_manifest_paths_fail_closed(tmp_path, capsys, name):
     root = make_overlay(tmp_path)
     (root / "dev-util/adapter/Manifest").write_text(f"AUX {name} 1 SHA512 00\n")
@@ -1507,6 +1507,11 @@ def test_missing_environment_launcher_is_inconclusive_without_bootstrap(tmp_path
     )
     assert invalid.returncode == 2
     assert report["skipped"] == json.loads(invalid.stdout)["skipped"]
+    requested = subprocess.run(
+        [str(launcher), "--json", "--pkgcheck"], text=True, capture_output=True, check=False
+    )
+    assert requested.returncode == 2
+    assert "Requested but tools environment is missing" in requested.stdout
     assert not (tools / ".venv").exists()
 
 
@@ -1960,14 +1965,50 @@ def test_orphan_cache_safety_is_scoped_to_selected_packages(tmp_path, capsys):
 def test_terminal_qa_shows_coverage_exceptions_and_literal_findings(monkeypatch, capsys):
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setenv("TERM", "xterm")
-    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("NO_COLOR", "")
     report = qa_ebuild.Report(packages=["a/b"], selected_packages=["a/b", "a/c"])
     report.coverage["cache"] = "partial"
     report.package_coverage = {"a/b": {"cache": "checked"}, "a/c": {"cache": "not-run"}}
-    report.add("cache", "a/c", "[bold]missing[/bold]")
+    report.add("cache", "a/c", "[bold]missing[/bold] :rocket:")
     qa_ebuild.print_report(report)
     text = capsys.readouterr().out
-    assert "\x1b[" in text and "FAIL" in text and "[bold]missing[/bold]" in text
+    assert "\x1b[" in text and "FAIL" in text and "[bold]missing[/bold] :rocket:" in text
     assert "a/c  not-run" in text and "a/b  checked" in text
     qa_ebuild.print_report(report, json_output=True)
     assert json.loads(capsys.readouterr().out) == report.to_dict()
+
+
+def test_copied_ebuild_cannot_borrow_another_packages_cache(tmp_path, capsys):
+    root = make_overlay(tmp_path)
+    shutil.copytree(root / "dev-util/adapter", root / "dev-util/copy")
+    status, report = run(root, capsys, "dev-util/copy")
+    assert status == 1 and report["coverage"]["cache"] == "unchecked"
+    assert any("filename does not match" in f["message"] for f in report["findings"])
+
+
+def test_manifest_omits_portage_ignored_files_but_still_validates_paths(tmp_path, capsys):
+    root = make_overlay(tmp_path / "overlay")
+    package = root / "dev-util/adapter"
+    for name in (
+        ".edit.swp",
+        ".tmp.ebuild",
+        "files/.gitignore",
+        "files/.dir/file",
+        "files/CVS/Entries",
+        "files/digest-adapter-1",
+    ):
+        path = package / name
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    assert run(root, capsys, "--all")[0] == 0
+    (package / "files/.escape").symlink_to(tmp_path / "outside")
+    assert run(root, capsys, "--all")[0] == 2
+
+
+def test_pkgcheck_requested_but_selection_failed(tmp_path, capsys):
+    status, report = run(make_overlay(tmp_path), capsys, "--pkgcheck", "missing/pkg")
+    assert status == 2
+    assert any(
+        item["check"] == "pkgcheck" and "Requested but" in item["reason"]
+        for item in report["skipped"]
+    )

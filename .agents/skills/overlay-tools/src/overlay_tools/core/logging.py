@@ -78,7 +78,7 @@ GENTOO_ICON = ""
 
 def terminal_console() -> Console | None:
     """Style human output only. Keep pipes and automation plain even with FORCE_COLOR."""
-    if not sys.stdout.isatty() or "NO_COLOR" in os.environ:
+    if not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
         return None
     try:
         from rich.console import Console
@@ -86,7 +86,7 @@ def terminal_console() -> Console | None:
     except ImportError:
         return None
 
-    console = Console(theme=Theme(THEME_DICT), markup=False, highlight=False)
+    console = Console(theme=Theme(THEME_DICT), markup=False, highlight=False, emoji=False)
     return console if console.color_system else None
 
 

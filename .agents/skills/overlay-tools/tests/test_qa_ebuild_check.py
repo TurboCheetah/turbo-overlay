@@ -549,6 +549,7 @@ def test_workflow_never_hides_missing_tools(tmp_path, missing):
         for name in {"bash", "git"} - {missing}:
             (path / name).symlink_to(shutil.which(name))
         environment["PATH"] = str(path)
+    # Run the workflow shell itself. QA must discover a separate bash on PATH for -n.
     result = subprocess.run(
         ["/bin/bash", "-c", ci_step()["run"]],
         cwd=root,
@@ -561,6 +562,8 @@ def test_workflow_never_hides_missing_tools(tmp_path, missing):
     assert "not applicable" not in result.stdout
     if missing != "launcher":
         assert "INCONCLUSIVE" in result.stdout + result.stderr
+    if missing == "bash":
+        assert "bash is unavailable; syntax unchecked" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -671,3 +674,25 @@ def test_package_workflow_skips_tooling_suite_and_keeps_full_history():
     assert "${{" not in step["run"]
     assert "--pkgcheck" not in step["run"]
     assert "continue-on-error" not in step
+
+
+def test_ci_added_orphan_cache_fails_and_removed_orphan_is_skipped(tmp_path):
+    root = make_overlay(tmp_path / "repo")
+    base = initialize(root)
+    path = "metadata/md5-cache/dev-util/typo-1"
+    (root / path).touch()
+    git(root, "add", path)
+    result = invoke(root, "--changed-since", base)
+    assert result.returncode == 1 and "Orphan metadata cache" in result.stdout
+    (root / path).unlink()
+    result = invoke(root, "--changed-since", base)
+    assert result.returncode == 0 and "not applicable" in result.stdout
+
+
+def test_informational_nul_manifest_is_inconclusive(tmp_path):
+    root = make_overlay(tmp_path / "repo")
+    path = "dev-util/adapter/Manifest"
+    (root / path).write_bytes(b"AUX bad\x00file 1 SHA512 00\n")
+    result = invoke(root, "--informational", path)
+    assert result.returncode == 0 and "authoritative QA exit: 2" in result.stdout
+    assert "Unsafe Manifest name" in result.stdout and "Traceback" not in result.stderr

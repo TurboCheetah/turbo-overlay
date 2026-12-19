@@ -146,8 +146,9 @@ output groups common coverage and lists package exceptions separately.
 ```
 
 Read [the QA contract](docs/qa-ebuild.md) before interpreting a result. Exit `0`
-means the applicable selected local checks passed, `1` means findings, and `2` means an
-inconclusive or empty scan. Remote DIST bytes and expanded metadata are unchecked.
+allows advisory findings. Error findings exit `1`. Inconclusive work takes
+precedence and exits `2`, including empty scans without findings.
+Remote DIST bytes and expanded metadata are unchecked.
 The default command reuses the existing tools `.venv`; it never resolves
 dependencies, sources package code or regenerates caches or Manifests. Missing
 environment is inconclusive. Provision it once as a separate setup step, not
@@ -236,12 +237,13 @@ Secrets, webhook registration, cron schedule, and state stay outside Git.
 
 ## Update workflow
 
-1. Run `check-updates --json` and review the package's update policy.
-2. Preview the bump with `update-ebuild -n -v X.Y.Z category/package`.
+1. Run `.agents/skills/overlay-tools/bin/check-updates --json` and review the package's update policy.
+2. Preview the bump with `.agents/skills/overlay-tools/bin/update-ebuild -n -v X.Y.Z category/package`.
 3. Apply the requested bump locally or use `--pr` when publishing a PR is requested.
-4. Run `qa-ebuild --overlay-path /path/to/pr-checkout --json category/package`.
+4. Run `.agents/skills/overlay-tools/bin/qa-ebuild --overlay-path /path/to/pr-checkout --json category/package`.
 5. For trusted changes, run `pkgcheck scan -f latest category/package` in the
-   target checkout and phase-test the exact ebuild with `test-ebuild`.
+   target checkout and phase-test the exact ebuild with
+   `.agents/skills/overlay-tools/bin/test-ebuild`.
 
 Host installation is a separate operation. Only run `emerge` when requested.
 

@@ -57,7 +57,12 @@ if not os.access(PYTHON, os.X_OK):
                             "check": "bash_metadata",
                             "reason": "No sourcing or expansion of SRC_URI or eclasses",
                         },
-                        {"check": "pkgcheck", "reason": "Not requested; use --pkgcheck explicitly"},
+                        {
+                            "check": "pkgcheck",
+                            "reason": "Requested but tools environment is missing"
+                            if requested("--pkgcheck")
+                            else "Not requested; use --pkgcheck explicitly",
+                        },
                     ],
                     "coverage": {
                         "remote_dist": "unchecked",

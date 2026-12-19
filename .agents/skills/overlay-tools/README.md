@@ -4,7 +4,8 @@ Shared Python library for turbo-overlay maintenance scripts.
 
 ## Installation
 
-No installation required. Scripts use `uv run` to manage dependencies automatically.
+Prepare the tools environment once from the repository root with
+`uv sync --locked --group dev --project .agents/skills/overlay-tools`.
 
 **Prerequisite**: Install [uv](https://github.com/astral-sh/uv)
 
@@ -97,8 +98,9 @@ fingerprints, and Bash syntax without sourcing package code. Thin Manifests do
 not require local records. In thin mode, an unrecorded AUX file receives path
 validation only, not content or checksum checks. Remote DIST bytes and expanded
 metadata stay unchecked. Exit `0` means the applicable selected local checks
-passed, `1` means findings, and `2` means invalid input, unavailable tools or an
-empty scan.
+passed, including scans with only advisory findings. Error findings exit `1`.
+Inconclusive work takes precedence and exits `2`, including invalid input,
+unavailable tools, read failures and empty scans without findings.
 
 The `qa-ebuild-info` pre-commit hook displays the actual report but is
 informational. The separate `qa-ebuild.yml` workflow enforces the same checks

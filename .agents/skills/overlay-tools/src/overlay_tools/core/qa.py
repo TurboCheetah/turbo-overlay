@@ -177,7 +177,9 @@ def cache_package(filename: str) -> str | None:
 
 
 def package_ebuilds(package: Path) -> list[Path]:
-    return sorted(p for p in package.iterdir() if p.name.endswith(".ebuild"))
+    return sorted(
+        p for p in package.iterdir() if not p.name.startswith(".") and p.name.endswith(".ebuild")
+    )
 
 
 def validate_atom_parts(category: str, package: str) -> None:
@@ -424,6 +426,9 @@ def select_paths(root: Path, paths: list[str], report: Report) -> list[str]:
             package_name = cache_package(parts[3])
             if package_name and (atom := f"{parts[2]}/{package_name}") in available:
                 matches.add(atom)
+            elif package_name and (root / name).exists():
+                report.add("cache", root / name, "Orphan metadata cache without a package")
+                continue
         elif len(parts) == 3 or (len(parts) > 3 and parts[2] == "files"):
             atom = "/".join(parts[:2])
             if atom in available:
@@ -514,6 +519,9 @@ def check_package(
     cache_dir = root / "metadata/md5-cache" / package.parent.name
     caches_checked = 0
     for ebuild in ebuilds:
+        if cache_package(ebuild.stem) != package.name:
+            report.add("cache", ebuild, "Ebuild filename does not match package directory")
+            continue
         cache = cache_dir / ebuild.stem
         if not cache.is_file():
             report.add("cache", cache, "Missing metadata cache")
@@ -619,8 +627,12 @@ def read_manifest(root: Path, package: Path, report: Report, thin: bool) -> Mani
             continue
         kind, name, size = fields[:3]
         # Validate names even for DIST. Never open a Manifest-provided absolute/traversal path.
-        if Path(name).is_absolute() or any(p in {"..", "."} for p in name.split("/")):
-            raise QAInputError(f"Unsafe Manifest name on line {number}: {name}")
+        if (
+            "\x00" in name
+            or Path(name).is_absolute()
+            or any(p in {"..", "."} for p in name.split("/"))
+        ):
+            raise QAInputError(f"Unsafe Manifest name on line {number}: {name!r}")
         base = package / "files" if kind == "AUX" else package
         path = safe_path(root, base / name)
         if kind != "AUX" and "/" in name:
@@ -678,13 +690,19 @@ def check_manifest(
         local.extend(
             ("MISC", p.name)
             for p in package.iterdir()
-            if p.is_file() and p.name != "Manifest" and not p.name.endswith(".ebuild")
+            if p.is_file()
+            and not p.name.startswith(".")
+            and p.name != "Manifest"
+            and not p.name.endswith(".ebuild")
         )
         files = package / "files"
         if files.is_dir():
-            local.extend(
-                ("AUX", str(p.relative_to(files))) for p in tree_entries(files) if p.is_file()
-            )
+            for path in tree_entries(files):
+                relative = path.relative_to(files)
+                if any(part.startswith(".") or part == "CVS" for part in relative.parts):
+                    continue
+                if not str(relative).startswith("digest-") and path.is_file():
+                    local.append(("AUX", str(relative)))
         for kind, name in local:
             if (kind, name) not in seen:
                 report.add(

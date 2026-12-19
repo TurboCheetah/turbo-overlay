@@ -38,6 +38,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pkgcheck", action="store_true")
     try:
         args = parser.parse_args(arguments)
+        if args.pkgcheck:
+            for item in report.skipped:
+                if item["check"] == "pkgcheck":
+                    item["reason"] = "Requested but selection or local QA did not complete"
         if args.targets and (args.all or args.changed_since is not None):
             raise QAInputError("Targets cannot be combined with --all or --changed-since")
         root = validate_root(args.overlay_path)
