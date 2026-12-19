@@ -2097,6 +2097,9 @@ def test_terminal_versions_and_untrusted_names_are_literal(tmp_path, monkeypatch
     monkeypatch.delenv("NO_COLOR", raising=False)
     code, result = invoke(root, capsys, "--full")
     assert code == 0 and "[bold]:rocket:" in result.out
+    plain_rows = re.sub(r"\x1b\[[0-9;]*m", "", result.out).splitlines()
+    rows = [row for row in plain_rows if re.fullmatch(r"    [^ ]+/[^ ]+ +[0-9]+", row)]
+    assert len(rows) == 3 and len(set(map(len, rows))) == 1
     assert "\x1b[1;33m2.3-r1\x1b[0m.ebuild" in result.out
     monkeypatch.setenv("NO_COLOR", "1")
     code, plain = invoke(root, capsys, "--full")

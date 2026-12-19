@@ -58,8 +58,7 @@ def render_text(context: dict[str, Any]) -> str:
         names = [literal(item[key]) for item in items]
         columns = ("package_count", "ebuild_count") if categories else ("ebuild_count",)
         headers = ("   Packages" if categories else "") + "    Ebuilds"
-        available = console.width - len(pad) - len(headers) if console else 0
-        width = max(len(heading), min(available, max(map(len, names))))
+        width = max(len(heading), max(map(len, names)))
         lines.append(pad + paint(heading.ljust(width) + headers, "bold"))
         for name, item in zip(names, items, strict=True):
             title = paint(name, "info") if categories else atom(name)
