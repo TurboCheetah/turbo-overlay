@@ -5,6 +5,10 @@
 		<name>turbo</name>
 		<email>dev@turbo.ooo</email>
 	</maintainer>
+	<longdescription lang="en">
+		Yaak is a desktop API client for designing, sending, and
+		debugging REST, GraphQL, and gRPC requests.
+	</longdescription>
 	<upstream>
 		<remote-id type="github">mountain-loop/yaak</remote-id>
 		<bugs-to>https://github.com/mountain-loop/yaak/issues</bugs-to>

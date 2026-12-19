@@ -1,0 +1,64 @@
+# Copyright 2026 Gentoo Authors
+# Distributed under the terms of the GNU General Public License v2
+# shellcheck shell=sh disable=SC2034
+
+# REQUIRED: existing non-root account and its absolute T3 home.
+# HOME is read from this account's passwd entry, not the administrator's shell.
+t3code_user=""
+t3code_home=""
+# A missing or incomplete runtime under t3code_home is a startup failure; the
+# service never bootstraps it. See /usr/share/doc/t3code-openrc-*/README.gentoo*.
+
+# The adapter always binds 127.0.0.1. No browser or working-directory bootstrap.
+t3code_port="3773"
+# The unprivileged helper prepends the user's ~/.local/bin and ~/.opencode/bin.
+t3code_helper_path="/usr/local/bin:/usr/bin:/bin"
+
+# Optional supervisor overrides (defaults shown; keep
+# respawn_delay * respawn_max <= respawn_period to avoid OpenRC warnings).
+#respawn_delay="5"
+#respawn_max="5"
+#respawn_period="300"
+#retry="TERM/30/KILL/5"
+
+# Optional Tailscale Serve: requires USE=tailscale and a running, authenticated
+# tailscaled. T3's internal Tailscale Serve stays disabled.
+#
+# Two lifecycle options:
+#
+# 1. OpenRC-managed mapping (t3code_tailscale="true"): OpenRC creates the
+#    mapping after start and removes only its configured handler on stop.
+#    - Recommended on hosts with multiple services: dedicate a Tailscale Service
+#      (e.g. t3code_tailscale_service="svc:t3code", pre-created/approved in
+#      Tailscale Admin) so it serves on its own virtual IP and :443 without
+#      colliding with node-level "tailscale serve --https=<port>" mappings.
+#      Tailscale Services require this host to be a tagged node (for example
+#      via "tailscale up --advertise-tags=tag:..." with matching tailnet ACLs);
+#      start_pre checks Self.Tags before launching the supervisor.
+#      When t3code_tailscale_service is set, t3code_tailscale_https_port
+#      defaults to "443" if left empty.
+#    - Node-level port fallback: leave t3code_tailscale_service="" and set an
+#      explicit, otherwise unused t3code_tailscale_https_port. Works on both
+#      tagged and untagged nodes. Check "tailscale serve status" first;
+#      node-level ports are last-write-wins.
+#    - In both modes, set t3code_tailscale_target explicitly to match
+#      http://127.0.0.1:<t3code_port>. No implied proxy target.
+#
+# 2. Externally managed mapping (t3code_tailscale="false", default): leave
+#    OpenRC out of Tailscale Serve and configure a persistent mapping once
+#    outside OpenRC (tailscaled persists it across restarts and reboots;
+#    dedicated Services still require a tagged host), e.g.:
+#      tailscale serve --bg --service=svc:t3code --https=443 http://127.0.0.1:3773
+#    Add rc_need="tailscale" (or rc_after="tailscale") below if you still want
+#    OpenRC startup ordering.
+t3code_tailscale="false"
+t3code_tailscale_service=""
+t3code_tailscale_https_port=""
+t3code_tailscale_target=""
+# If a post-start check fails, stop the service before retrying and review any
+# mapping left behind. To change the service or port while running, stop with
+# the old configuration first. A mapping alone does not prove remote
+# reachability: probe the advertised HTTPS host and port and compare versions
+# with the local check.
+# Readiness attempts, 1..60, with one second between attempts.
+t3code_proxy_retries="10"
