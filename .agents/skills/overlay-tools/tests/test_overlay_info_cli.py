@@ -2011,7 +2011,11 @@ def test_terminal_summary_preserves_limits_and_json(tmp_path, capsys, monkeypatc
     monkeypatch.delenv("NO_COLOR", raising=False)
     code, output = invoke(root, capsys)
     assert code == 0 and "\x1b[" in output.out
-    assert 'atom: "dev-util/editor"  ebuild count: 2' in output.out
+    assert "\x1b[36mdev-util\x1b[0m/\x1b[1;35meditor\x1b[0m" in output.out
+    assert re.search(r"\x1b\[1;32m +2\x1b\[0m", output.out)
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", output.out)
+    assert re.search(r"Category +Packages +Ebuilds", plain)
+    assert re.search(r"dev-util/editor +2\n", plain)
     code, data = invoke(root, capsys, "--json")
     assert code == 0 and json.loads(data.out)["inventory"]["package_count"] == 2
     monkeypatch.setattr(overlay_info, "SUMMARY_OUTPUT_BYTES", len(output.out.encode()) - 1)
@@ -2079,3 +2083,21 @@ def test_missing_environment_never_creates_one(tmp_path, custom):
     result = subprocess.run([str(wrapper)], capture_output=True, text=True, env=env, check=False)
     assert result.returncode == 127 and "uv sync --locked" in result.stderr
     assert sorted(p.name for p in tmp_path.iterdir()) == ["bin", "pyproject.toml"]
+
+
+def test_terminal_versions_and_untrusted_names_are_literal(tmp_path, monkeypatch, capsys):
+    root = make_overlay(tmp_path)
+    package = root / "dev-util/[bold]:rocket:"
+    package.mkdir()
+    (package / "tool-2.3-r1.ebuild").write_text("EAPI=8\n")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setenv("COLUMNS", "28")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    code, result = invoke(root, capsys, "--full")
+    assert code == 0 and "[bold]:rocket:" in result.out
+    assert "\x1b[1;33m2.3-r1\x1b[0m.ebuild" in result.out
+    monkeypatch.setenv("NO_COLOR", "1")
+    code, plain = invoke(root, capsys, "--full")
+    assert code == 0 and "\x1b" not in plain.out
+    assert '"dev-util/[bold]:rocket:/tool-2.3-r1.ebuild"' in plain.out

@@ -31,7 +31,11 @@ provide its isolated startup or its own-source import guarantee.
 
 ## Output and bounds
 
-Text is the default. `--json` emits one JSON object with `schema_version: 1`.
+Text is the default. In a color terminal, aligned columns show categories in
+cyan, packages in magenta and counts in green. Versions appear in yellow,
+including ebuild versions under `--full`. Red marks nonzero truncation counts
+and a dirty checkout. Set `NO_COLOR=1` or redirect stdout for plain text.
+`--json` emits one JSON object with `schema_version: 1`.
 Both formats report the same information, sorted independently of directory
 iteration order. Each invocation reads the current files. There is no context
 cache, generated inventory file, or installed Portage configuration change.
