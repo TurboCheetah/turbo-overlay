@@ -9,7 +9,7 @@ from pathlib import Path
 
 from overlay_tools.core.ebuilds import parse_ebuild_filename
 from overlay_tools.core.errors import EbuildParseError, ExternalToolMissingError
-from overlay_tools.core.logging import Logger
+from overlay_tools.core.logging import Logger, terminal_console
 from overlay_tools.core.overlay import find_overlay_root
 from overlay_tools.core.staged_assertions import parse_specs
 from overlay_tools.core.subprocess_utils import require_tool, run
@@ -162,7 +162,17 @@ def main(argv: list[str] | None = None) -> int:
         args.ebuild,
         *runner_args,
     ]
-    return run(cmd, check=False, capture=False).returncode
+    console = terminal_console()
+    if console:
+        console.print("Testing", args.ebuild, style="accent")
+        console.print(f"Staged checks requested: {len(checks)}")
+    code = run(cmd, check=False, capture=False).returncode
+    if console:
+        if code == 0:
+            console.print("PASS", args.ebuild, style="success")
+        else:
+            console.print(f"FAIL (exit {code})", args.ebuild, style="error")
+    return code
 
 
 if __name__ == "__main__":

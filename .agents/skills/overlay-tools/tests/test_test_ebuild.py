@@ -386,3 +386,17 @@ def test_run_ebuild_main_requires_make_profile(tmp_path: Path) -> None:
     result = run_ebuild_main(tmp_path, EBUILD, PORTAGE_CONFIGROOT=str(tmp_path / "empty"))
     assert result.returncode == 2
     assert "Stage3 has no make.profile" in result.stderr
+
+
+@pytest.mark.parametrize(("code", "label"), [(0, "PASS"), (17, "FAIL (exit 17)")])
+def test_terminal_summary_preserves_docker_result(tmp_path, monkeypatch, capsys, code, label):
+    import sys
+
+    fake_docker(monkeypatch, run=code)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    args = ["--overlay-path", str(overlay(tmp_path)), "--expect-executable", "usr/bin/app"]
+    assert test_ebuild.main([*args, EBUILD]) == code
+    text = capsys.readouterr().out
+    assert "Staged checks requested: 1" in text and label in text and "\x1b[" in text
