@@ -131,7 +131,9 @@ the direct runner's non-JSON assertion mode instead.
 
 Exit codes are `0` for a passing test, `1` for a dependency/phase/assertion failure,
 and `2` for invalid arguments, a missing or malformed requested registry, an
-unregistered exact target, or an unusable environment.
+unregistered exact target, or an unusable environment. The launcher returns `127` when
+uv is missing. The host CLI passes through other `docker run` exit codes,
+including `137` when the container is killed.
 
 ## Verification without Docker
 

@@ -72,6 +72,7 @@ for item in json.loads(Path(os.environ['FIXTURES']).read_text()):
         files: list[dict[str, str]] | None = None,
         ebuild: str = EBUILD,
         image_target: str = "",
+        basename: bool = False,
     ):
         fixture.write_text(json.dumps(files or []))
         (repo / ebuild).parent.mkdir(parents=True, exist_ok=True)
@@ -88,7 +89,8 @@ for item in json.loads(Path(os.environ['FIXTURES']).read_text()):
             "IMAGE_TARGET": image_target,
         }
         return subprocess.run(
-            ["bash", str(RUNNER), ebuild, *args],
+            ["bash", RUNNER.name if basename else str(RUNNER), ebuild, *args],
+            cwd=RUNNER.parent if basename else None,
             env=env,
             capture_output=True,
             text=True,
@@ -826,3 +828,11 @@ def test_host_package_checks_are_expanded_and_combined(runner, tmp_path, monkeyp
     ]
     result = runner(*specs, files=[{"path": "tool", "mode": "4711"}])
     assert result.returncode == 0, result.stderr
+
+
+def test_direct_runner_by_basename_finds_checker(runner):
+    result = runner(
+        "--", "--expect-type", "file:usr/bin/test", files=[{"path": "usr/bin/test"}], basename=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert "OK: type usr/bin/test" in result.stdout

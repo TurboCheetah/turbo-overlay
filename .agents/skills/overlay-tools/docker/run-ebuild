@@ -106,8 +106,10 @@ main() {
     shift
 
     valid_ebuild_path "${path}" || { echo "Invalid ebuild path: ${path}" >&2; exit 2; }
-    helper=${BASH_SOURCE[0]%/*}/staged-assertions.py
-    [[ -f ${helper} ]] || helper=${BASH_SOURCE[0]%/*}/../src/overlay_tools/core/staged_assertions.py
+    local runner_dir=${BASH_SOURCE[0]%/*}
+    [[ ${runner_dir} != "${BASH_SOURCE[0]}" ]] || runner_dir=.
+    helper=${runner_dir}/staged-assertions.py
+    [[ -f ${helper} ]] || helper=${runner_dir}/../src/overlay_tools/core/staged_assertions.py
     # Only an explicit boundary followed by specs selects assertion options.
     # Preserve a lone -- and names identical to options as legacy filenames.
     if [[ ${1:-} == -- && $# -gt 1 ]]; then
