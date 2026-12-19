@@ -4,7 +4,9 @@ Shared Python library for turbo-overlay maintenance scripts.
 
 ## Installation
 
-Prepare the tools environment once from the repository root with
+`check-updates`, `update-ebuild` and `test-ebuild` use `uv run` to manage their
+environment automatically. Before using `overlay-info`, prepare the environment
+once from the repository root with
 `uv sync --locked --group dev --project .agents/skills/overlay-tools`.
 
 **Prerequisite**: Install [uv](https://github.com/astral-sh/uv)

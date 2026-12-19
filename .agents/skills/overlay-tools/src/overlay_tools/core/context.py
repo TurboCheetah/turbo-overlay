@@ -193,6 +193,9 @@ def checkout_git(root: Path) -> dict[str, Any]:
         f"core.hooksPath={os.devnull}",
     ]
 
+    class GitWarning(Exception):
+        pass
+
     def run(*args: str, directory: Path = root) -> bytes:
         process = subprocess.run(
             [*command, "-C", str(directory), *args],
@@ -202,7 +205,7 @@ def checkout_git(root: Path) -> dict[str, Any]:
             timeout=10,
         )
         if process.stderr:
-            raise OSError("Git inspection emitted diagnostics")
+            raise GitWarning
         return process.stdout
 
     def executable_filters_configured() -> bool:
@@ -268,6 +271,8 @@ def checkout_git(root: Path) -> dict[str, Any]:
                 "--ignore-submodules=none",
             )
         )
+    except GitWarning:
+        result["reason"] = "Git emitted a warning during inspection"
     except FileNotFoundError:
         result["reason"] = "Git is not installed or not on PATH"
     except subprocess.TimeoutExpired:

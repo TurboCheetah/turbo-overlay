@@ -2067,6 +2067,7 @@ def test_git_warning_never_reports_clean(tmp_path, capsys):
     assert code == 0
     state = json.loads(result.out)["checkout"]["git"]
     assert state["status"] == "unchecked" and state["dirty"] is None
+    assert "warning" in state["reason"]
 
 
 @pytest.mark.parametrize("custom", [False, True])
