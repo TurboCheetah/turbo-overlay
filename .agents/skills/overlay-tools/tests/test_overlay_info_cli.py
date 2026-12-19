@@ -84,8 +84,6 @@ def copy_tools_project(tools: Path, destination: Path) -> Path:
 
 @pytest.fixture(params=["source", "copied"])
 def public_wrapper(request, tmp_path):
-    if shutil.which("uv") is None:
-        pytest.skip("Executable wrapper requires uv")
     tools = Path(__file__).resolve().parents[1]
     if request.param == "copied":
         tools = copy_tools_project(tools, tmp_path / "external-tools")
@@ -1437,8 +1435,8 @@ def test_public_cli_rejects_special_files_without_blocking(tmp_path, relative, l
 @pytest.mark.parametrize("flags", [[], ["--json"]], ids=["text", "json"])
 def test_configuration_leaf_links_preserve_regular_file_reads(tmp_path, capsys, flags):
     root = make_overlay(tmp_path / "overlay")
-    outside = tmp_path / "outside"
-    outside.mkdir()
+    targets = root / ".targets"
+    targets.mkdir()
     raw = {
         "profiles/repo_name": "linked-overlay\r\n",
         "profiles/eapi": "8\r",
@@ -1446,7 +1444,7 @@ def test_configuration_leaf_links_preserve_regular_file_reads(tmp_path, capsys, 
         "metadata/update-exclusions.json": '{"dev-util/editor": "Linked policy"}\r\n',
     }
     for number, (relative, content) in enumerate(raw.items()):
-        target = outside / str(number)
+        target = targets / str(number)
         target.write_bytes(content.encode())
         path = root / relative
         path.unlink(missing_ok=True)
@@ -1491,8 +1489,6 @@ def test_missing_optional_configuration_and_policy_are_explicit(tmp_path, capsys
 
 @pytest.mark.parametrize("flags", [[], ["--json"], ["--json", "--full"]])
 def test_executable_wrapper_runs_public_cli_from_other_cwd(tmp_path, flags):
-    if shutil.which("uv") is None:
-        pytest.skip("Executable wrapper requires uv")
     root = make_overlay(tmp_path / "overlay")
     tools = Path(__file__).resolve().parents[1]
     wrapper = tools / "bin/overlay-info"
@@ -1500,6 +1496,7 @@ def test_executable_wrapper_runs_public_cli_from_other_cwd(tmp_path, flags):
     result = subprocess.run(
         [str(wrapper), "--overlay-path", str(root), *flags],
         cwd=tmp_path,
+        env={**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_OFFLINE": "1"},
         capture_output=True,
         text=True,
         check=False,
@@ -1519,8 +1516,6 @@ def test_executable_wrapper_runs_public_cli_from_other_cwd(tmp_path, flags):
 def test_wrapper_full_rejects_unreadable_mask_directories_without_partial_output(
     tmp_path, flags, nested, mode
 ):
-    if shutil.which("uv") is None:
-        pytest.skip("Executable wrapper requires uv")
     if os.geteuid() == 0:
         pytest.skip("Root bypasses directory permissions")
     root = make_overlay(tmp_path / "overlay")
@@ -1581,10 +1576,8 @@ def test_wrapper_full_rejects_unreadable_mask_directories_without_partial_output
 
 @pytest.mark.parametrize("flags", [[], ["--json"]], ids=["text", "json"])
 @pytest.mark.parametrize("nested", [False, True], ids=["mask-root", "nested-link"])
-@pytest.mark.parametrize("kind", ["directory", "broken", "loop"])
+@pytest.mark.parametrize("kind", ["directory", "broken", "loop", "file", "chain"])
 def test_wrapper_full_rejects_mask_directory_links_and_invalid_links(tmp_path, flags, nested, kind):
-    if shutil.which("uv") is None:
-        pytest.skip("Executable wrapper requires uv")
     root = make_overlay(tmp_path / "overlay")
     path = root / "profiles/package.mask"
     if nested:
@@ -1597,6 +1590,11 @@ def test_wrapper_full_rejects_mask_directory_links_and_invalid_links(tmp_path, f
         (target / "confidential").write_text("# Outside configuration\ndev-util/editor\n")
     elif kind == "loop":
         target = path
+    elif kind in {"file", "chain"}:
+        target.write_text("Outside configuration")
+        if kind == "chain":
+            (root / "alias").symlink_to(target)
+            target = root / "alias"
     path.symlink_to(target)
     tools = Path(__file__).resolve().parents[1]
     command = [str(tools / "bin/overlay-info"), "--overlay-path", str(root), *flags]
@@ -1627,8 +1625,6 @@ def test_wrapper_full_rejects_mask_directory_links_and_invalid_links(tmp_path, f
 
 @pytest.mark.parametrize("flags", [[], ["--json"]], ids=["text", "json"])
 def test_wrapper_full_reports_sorted_nested_masks_and_preserves_file_symlink_reads(tmp_path, flags):
-    if shutil.which("uv") is None:
-        pytest.skip("Executable wrapper requires uv")
     root = make_overlay(tmp_path / "overlay")
     mask = root / "profiles/package.mask"
     (mask / "z/deep").mkdir(parents=True)
@@ -1641,7 +1637,7 @@ def test_wrapper_full_reports_sorted_nested_masks_and_preserves_file_symlink_rea
     }
     for relative, content in raw.items():
         (root / relative).write_bytes(content)
-    target = tmp_path / "mask-file"
+    target = root / "mask-file"
     target.write_bytes(b"# Linked\r\ndev-util/editor\r")
     (mask / "link").symlink_to(target)
     raw["profiles/package.mask/link"] = b"# Linked\r\ndev-util/editor\r"
@@ -1671,8 +1667,6 @@ def test_wrapper_full_reports_sorted_nested_masks_and_preserves_file_symlink_rea
 
 @pytest.mark.parametrize("from_overlay", [False, True])
 def test_wrapper_ignores_cwd_modules_and_python_startup_injection(tmp_path, from_overlay):
-    if shutil.which("uv") is None:
-        pytest.skip("Executable wrapper requires uv")
     root = make_overlay(tmp_path / "overlay")
     injected = tmp_path / "pythonpath"
     injected.mkdir()
@@ -1696,7 +1690,12 @@ def test_wrapper_ignores_cwd_modules_and_python_startup_injection(tmp_path, from
     result = subprocess.run(
         [str(tools / "bin/overlay-info"), "--overlay-path", str(root), "--json"],
         cwd=root if from_overlay else tmp_path,
-        env={**os.environ, "PYTHONPATH": str(injected), "UV_OFFLINE": "1"},
+        env={
+            **os.environ,
+            "PYTHONPATH": str(injected),
+            "UV_OFFLINE": "1",
+            "UV_PROJECT_ENVIRONMENT": sys.prefix,
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -1709,8 +1708,6 @@ def test_wrapper_ignores_cwd_modules_and_python_startup_injection(tmp_path, from
 
 @pytest.mark.parametrize("from_overlay", [False, True])
 def test_wrapper_uses_its_own_source_without_bytecode_or_startup_writes(tmp_path, from_overlay):
-    if shutil.which("uv") is None:
-        pytest.skip("Executable wrapper requires uv")
     tools = Path(__file__).resolve().parents[1]
     selected = tmp_path / "selected-tools"
     shutil.copytree(
@@ -1769,8 +1766,6 @@ def test_wrapper_uses_its_own_source_without_bytecode_or_startup_writes(tmp_path
 
 
 def test_documented_inspection_uses_isolated_startup_and_own_source(tmp_path):
-    if shutil.which("uv") is None:
-        pytest.skip("Documented wrapper requires uv")
     tools = Path(__file__).resolve().parents[1]
     selected = tmp_path / "selected-tools"
     shutil.copytree(
@@ -2022,3 +2017,65 @@ def test_terminal_summary_preserves_limits_and_json(tmp_path, capsys, monkeypatc
     monkeypatch.setattr(overlay_info, "SUMMARY_OUTPUT_BYTES", len(output.out.encode()) - 1)
     code, failed = invoke(root, capsys)
     assert code == 2 and not failed.out and "--full" in failed.err
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "profiles/repo_name",
+        "profiles/eapi",
+        "metadata/layout.conf",
+        "metadata/update-exclusions.json",
+    ],
+)
+def test_summary_rejects_external_file_links(tmp_path, capsys, name):
+    root = make_overlay(tmp_path / "overlay")
+    path = root / name
+    path.unlink(missing_ok=True)
+    target = tmp_path / "private"
+    target.write_text("confidential")
+    path.symlink_to(target)
+    code, output = invoke(root, capsys, "--json")
+    assert code == 2 and not output.out and "symlink escapes checkout" in output.err
+    assert "confidential" not in output.err
+
+
+def test_eapi_read_validates_utf8_after_first_line(tmp_path, capsys):
+    root = make_overlay(tmp_path)
+    ebuild = root / "dev-util/editor/editor-1.ebuild"
+    ebuild.write_bytes(b"EAPI=8\n" + b"# comment\n" * 1000 + b"\xff")
+    code, output = invoke(root, capsys)
+    assert code == 2 and not output.out and str(ebuild) in output.err
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="Root can read mode-000 directories")
+def test_git_warning_never_reports_clean(tmp_path, capsys):
+    root = make_overlay(tmp_path)
+    initialize_git(root)
+    mask = root / "profiles/package.mask"
+    mask.mkdir()
+    (mask / "local").write_text("private")
+    mask.chmod(0)
+    try:
+        code, result = invoke(root, capsys, "--json")
+    finally:
+        mask.chmod(0o755)
+    assert code == 0
+    state = json.loads(result.out)["checkout"]["git"]
+    assert state["status"] == "unchecked" and state["dirty"] is None
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_missing_environment_never_creates_one(tmp_path, custom):
+    tools = Path(__file__).resolve().parents[1]
+    wrapper = tmp_path / "bin/overlay-info"
+    wrapper.parent.mkdir()
+    shutil.copy2(tools / "bin/overlay-info", wrapper)
+    shutil.copy2(tools / "pyproject.toml", tmp_path)
+    env = os.environ.copy()
+    env.pop("UV_PROJECT_ENVIRONMENT", None)
+    if custom:
+        env["UV_PROJECT_ENVIRONMENT"] = "custom-venv"
+    result = subprocess.run([str(wrapper)], capture_output=True, text=True, env=env, check=False)
+    assert result.returncode == 127 and "uv sync --locked" in result.stderr
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bin", "pyproject.toml"]

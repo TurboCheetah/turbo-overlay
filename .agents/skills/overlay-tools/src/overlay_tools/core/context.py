@@ -79,7 +79,10 @@ def read_optional(path: Path, *, root: Path) -> str | None:
         if not real_directory(parent):
             return None
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        target = path.resolve(strict=True) if path.is_symlink() else path
+        if not target.is_relative_to(root):
+            raise ValueError(f"Invalid configuration {path}: symlink escapes checkout")
+        descriptor = os.open(target, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         try:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise ValueError(f"Invalid configuration {path}: expected a regular file")
@@ -191,13 +194,16 @@ def checkout_git(root: Path) -> dict[str, Any]:
     ]
 
     def run(*args: str, directory: Path = root) -> bytes:
-        return subprocess.run(
+        process = subprocess.run(
             [*command, "-C", str(directory), *args],
             env=env,
             capture_output=True,
             check=True,
             timeout=10,
-        ).stdout
+        )
+        if process.stderr:
+            raise OSError("Git inspection emitted diagnostics")
+        return process.stdout
 
     def executable_filters_configured() -> bool:
         # Porcelain status also compares content in populated submodules. Walk
@@ -323,7 +329,7 @@ def inventory_packages(root: Path) -> list[tuple[PackageRef, list[Path]]]:
 
 
 def literal_eapi(path: Path, *, root: Path) -> str | None:
-    """Read only the first non-comment line, never evaluate shell expressions."""
+    """Validate the entire file as UTF-8, then parse only the first non-comment line."""
     content = read_optional(path, root=root)
     if content is None:
         raise ValueError(f"Invalid inventory {path}: ebuild disappeared")

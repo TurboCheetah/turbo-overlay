@@ -4,16 +4,16 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OVERLAY_TOOLS_DIR="$(dirname "$SCRIPT_DIR")"
 
-if ! command -v uv >/dev/null 2>&1; then
-    printf '%s\n' 'overlay-info: error: uv is required but not installed' >&2
+environment=${UV_PROJECT_ENVIRONMENT:-.venv}
+[[ ${environment} == /* ]] || environment="${OVERLAY_TOOLS_DIR}/${environment}"
+if [[ ! -x ${environment}/bin/python ]]; then
+    printf '%s\n' 'overlay-info: tools environment missing' >&2
+    printf 'setup separately: cd %q && uv sync --locked --group dev\n' "${OVERLAY_TOOLS_DIR}" >&2
     exit 127
 fi
 
-# Inspect only. Never sync dependencies or use the network on this command.
-# Isolate Python startup from the caller and pin imports to this wrapper's source,
-# even when an existing environment has another checkout installed as editable.
-exec uv run --offline --no-sync --project "$OVERLAY_TOOLS_DIR" \
-    python -I -B -c '
+# Even offline uv run can create a missing environment during inspection.
+exec "${environment}/bin/python" -I -B -c '
 import sys
 from pathlib import Path
 source = Path(sys.argv.pop(1)).resolve()

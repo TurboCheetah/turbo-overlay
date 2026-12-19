@@ -17,8 +17,9 @@ uv sync --locked --group dev --project .agents/skills/overlay-tools
 /path/to/tools/bin/overlay-info --overlay-path /path/to/checkout --json --full
 ```
 
-The relative examples run from the checkout root. The wrapper uses its own
-tools project with `uv run --offline --no-sync`. It never installs
+The relative examples run from the checkout root. The wrapper starts the existing tools
+`.venv/bin/python` directly. A trusted `UV_PROJECT_ENVIRONMENT` overrides
+`.venv` and relative values resolve from the tools directory. It never installs
 or updates dependencies during inspection. Python starts in isolated mode,
 ignoring the caller's import directory, `PYTHONPATH`, and user site packages.
 Imports use the source beside this wrapper, not another installed checkout.
@@ -35,7 +36,9 @@ Both formats report the same information, sorted independently of directory
 iteration order. Each invocation reads the current files. There is no context
 cache, generated inventory file, or installed Portage configuration change.
 
-Every checkout-derived list has this shape:
+The bounded inventory, configuration, local eclass and policy lists use the
+shape below. The `verification` and `string_truncations` arrays are complete
+and have no ten-item cap.
 
 ```json
 {
@@ -47,7 +50,7 @@ Every checkout-derived list has this shape:
 
 The example shows an empty list. `total` counts the complete list and
 `truncated` counts omitted items, not a boolean. Summary mode
-shows at most **10 items per list**, including categories, packages, masters,
+shows at most **10 items per bounded list**, including categories, packages, masters,
 EAPI settings and counts, Manifest hashes, local eclasses, policy exclusions,
 and active exclusions. Every emitted string contains at most **240 Unicode
 codepoints**. Values retain their exact prefix, without normalization or an
@@ -80,7 +83,7 @@ output can be large.
 | `configuration` | Layout path and presence, masters, explicit Manifest settings, and EAPI information |
 | `local_eclasses` | Names of local `eclass/*.eclass` files, not inherited master eclasses |
 | `update_policy` | Policy path and presence, exclusions with reasons, and exclusions matching current packages |
-| `verification` | Existing QA and Python verification commands with their working directories, never executed |
+| `verification` | Suggested QA and Python verification commands with their working directories, never executed |
 | `string_truncations` | Exact lengths and omitted codepoints for each shortened value. A listed identifier or command is incomplete and must not be used as an exact token |
 | `inventory.ebuilds` | Full mode only, checkout-relative ebuild paths |
 | `full_configuration` | Full mode only, exact text of `metadata/layout.conf`, `profiles/repo_name`, `profiles/eapi`, and `profiles/package.mask` or its directory files |
@@ -113,7 +116,7 @@ settings, not resolved Portage defaults or master configuration.
 
 EAPI information includes `profiles/eapi`, literal ebuild EAPI counts, and
 layout's banned, deprecated and testing EAPI lists plus banned and deprecated
-profile EAPI lists. An ebuild EAPI must be a literal number on its first
+profile EAPI lists. The reader validates each complete ebuild as UTF-8. An EAPI must be a literal number on its first
 non-comment, non-blank line. Quoted literals and trailing comments are accepted.
 Missing or dynamic declarations increment `unresolved_count`; the tool does not
 guess an EAPI or evaluate shell expressions.
@@ -151,9 +154,9 @@ safe. Empty filter commands do not prevent inspection. A configuration or
 submodule inspection failure also leaves Git unchecked, without falling back
 to status. Each Git command has a ten-second timeout.
 
-If Git is absent, the directory is not a Git checkout, HEAD is unavailable, or
-inspection fails, `status` is `unchecked`, `revision` and `dirty` are `null`, and
-`reason` explains why. An ancestor checkout's revision is not substituted.
+Git warnings, failed inspection, missing Git, a missing checkout or an
+unavailable HEAD leave `status` as `unchecked`. The `revision` and `dirty`
+fields are `null` and `reason` explains why. An ancestor checkout's revision is not substituted.
 Git metadata and file inventory are separate reads, not an atomic snapshot of a
 checkout being changed by another process.
 
@@ -161,8 +164,8 @@ checkout being changed by another process.
 
 Success exits `0`. Invalid arguments, roots, configuration or policy exit `2`,
 print a diagnostic to stderr, and emit no partial context on stdout. The wrapper
-exits `127` if `uv` is missing; missing environment dependencies remain an
-explicit `uv` failure. Missing optional layout, profile EAPI or policy files
+exits `127` when the environment interpreter is missing and shows the setup command.
+Missing optional layout, profile EAPI or policy files
 remain distinguishable from malformed or unreadable files. Duplicate layout
 keys and duplicate policy atoms fail rather than silently choosing a value.
 Masks are raw UTF-8 text, with no atom syntax validation. Invalid UTF-8 or read
@@ -176,8 +179,9 @@ when present. Links at these paths fail in every mode before configuration or
 inventory reads through them. A nearer linked `profiles` directory is an error,
 not permission to discover an ancestor overlay. Every content reader also checks
 its checkout-relative parent directories before opening the final file.
-Configuration and mask file symlinks retain ordinary regular-file reads; broken
-links and symlink loops fail. Every content read opens nonblocking and checks
+Configuration and mask file links must resolve to regular files inside the
+selected checkout. External targets, broken links and loops fail.
+Every content read opens nonblocking and checks
 the opened descriptor before reading. FIFOs, sockets, devices and other
 nonregular files fail instead of blocking or being silently omitted.
 Summary mode does not inspect masks, even when their directories are unreadable.
