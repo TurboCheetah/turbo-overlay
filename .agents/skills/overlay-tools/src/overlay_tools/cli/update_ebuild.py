@@ -4,7 +4,7 @@ import argparse
 import errno
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from subprocess import CalledProcessError
 
@@ -15,7 +15,12 @@ from overlay_tools.core.ebuilds import (
     select_latest_ebuild,
     update_ebuild_var,
 )
-from overlay_tools.core.errors import ExternalToolMissingError, OverlayToolsError, VersionError
+from overlay_tools.core.errors import (
+    EbuildParseError,
+    ExternalToolMissingError,
+    OverlayToolsError,
+    VersionError,
+)
 from overlay_tools.core.gh_utils import PullRequestRef
 from overlay_tools.core.git_utils import (
     format_git_error,
@@ -40,9 +45,9 @@ from overlay_tools.core.overlay import (
     read_repo_name,
     select_ebuilds_to_drop,
 )
-from overlay_tools.core.subprocess_utils import run_ebuild_manifest, run_egencache_update
+from overlay_tools.core.subprocess_utils import run, run_ebuild_manifest, run_egencache_update
 from overlay_tools.core.update_policy import load_update_exclusions
-from overlay_tools.core.versions import normalize_gentoo_version
+from overlay_tools.core.versions import compare_versions, normalize_gentoo_version
 
 
 @dataclass(frozen=True)
@@ -115,7 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-m",
         "--my-pv",
         metavar="MY_PV",
-        help="Set MY_PV for upstream version mapping (e.g., for warp-bin)",
+        help="Set MY_PV when the upstream version string differs from PV",
     )
     parser.add_argument(
         "-n", "--dry-run", action="store_true", help="Preview changes without applying"
@@ -221,7 +226,7 @@ def build_context(args: argparse.Namespace, normalized_version: str) -> UpdateCo
         raise ValueError("No non-live ebuilds found")
 
     new_filename = f"{latest.pn}-{normalized_version}.ebuild"
-    if (pkg_path / new_filename).exists():
+    if not args.pr and (pkg_path / new_filename).exists():
         raise ValueError(f"Ebuild already exists: {new_filename}")
 
     category = pkg_path.parent.name
@@ -341,7 +346,13 @@ def render_header(log: Logger, args: argparse.Namespace, plan: UpdatePlan) -> No
         log.step("base", plan.context.base_branch)
 
 
-def render_dry_run(log: Logger, args: argparse.Namespace, plan: UpdatePlan) -> int:
+def render_dry_run(
+    log: Logger,
+    args: argparse.Namespace,
+    plan: UpdatePlan,
+    *,
+    tree_paths: set[Path] | None = None,
+) -> int:
     log.step("copy", f"{plan.context.latest.path.name} → {plan.new_filename}")
     if args.my_pv:
         log.step("MY_PV", f'update to "{args.my_pv}"')
@@ -355,41 +366,28 @@ def render_dry_run(log: Logger, args: argparse.Namespace, plan: UpdatePlan) -> i
     if plan.repo_name:
         log.step("cache", "update metadata/md5-cache")
         for drop_cache_path in plan.drop_cache_paths:
-            if drop_cache_path.exists():
+            exists = (
+                drop_cache_path.exists() if tree_paths is None else drop_cache_path in tree_paths
+            )
+            if exists:
                 log.step("cache-rm", str(drop_cache_path.relative_to(plan.context.repo_root)))
     else:
         log.step("cache", "skip metadata/md5-cache update (repo name unavailable)")
 
-    if args.pr:
-        from overlay_tools.core.gh_utils import gh_find_open_update_pr_for_package, gh_is_available
-
-        existing_pr = None
-        if gh_is_available() and plan.context.is_git:
-            try:
-                existing_pr = gh_find_open_update_pr_for_package(
-                    plan.context.repo_root,
-                    category=plan.context.category,
-                    name=plan.context.name,
-                    base=plan.context.base_branch,
-                )
-            except (CalledProcessError, ExternalToolMissingError, OSError) as exc:
-                log.warning(f"Could not check for existing PRs: {exc}")
-
-        if existing_pr:
-            log.step("pr", f"reuse #{existing_pr.number} on {existing_pr.head_ref}")
-        else:
-            log.step("pr", f"create via {plan.context.feature_branch}")
-    elif not args.skip_git and plan.context.is_git:
+    if not args.pr and not args.skip_git and plan.context.is_git:
         log.step("commit", plan.commit_message)
 
-    log.success("Dry run complete - no changes made")
+    log.success("Dry run complete - no working tree changes")
     return 0
 
 
-def prepare_pr_branch(log: Logger, plan: UpdatePlan) -> tuple[str, PullRequestRef | None]:
+def prepare_pr_branch(
+    log: Logger, plan: UpdatePlan, *, dry_run: bool = False
+) -> tuple[str, PullRequestRef | None, str | None]:
     from overlay_tools.core.gh_utils import gh_find_open_update_pr_for_package, gh_require_available
 
-    if git_has_changes(plan.context.repo_root):
+    repo_root = plan.context.repo_root
+    if not dry_run and git_has_changes(repo_root):
         raise RuntimeError(
             "Working tree has uncommitted changes; commit or stash them before using --pr"
         )
@@ -411,45 +409,67 @@ def prepare_pr_branch(log: Logger, plan: UpdatePlan) -> tuple[str, PullRequestRe
     except ExternalToolMissingError:
         pass
     except (CalledProcessError, OSError) as exc:
-        log.warning(f"Could not check for existing PRs: {exc}")
-        log.info("Will create new PR if none exists for this branch")
+        raise RuntimeError(f"Could not check for existing PRs: {exc}") from exc
 
-    local_exists = git_branch_exists(feature_branch, plan.context.repo_root)
-    remote_exists = git_branch_exists(feature_branch, plan.context.repo_root, remote=True)
-
-    if existing_pr_ref is None and (local_exists or remote_exists):
-        if not git_fetch_branch(plan.context.repo_root, plan.context.base_branch):
-            raise RuntimeError(
-                "Failed to fetch origin/"
-                f"{plan.context.base_branch} before resetting {feature_branch}"
+    if existing_pr_ref:
+        if not git_fetch_branch(repo_root, feature_branch):
+            raise RuntimeError(f"Failed to fetch origin/{feature_branch} for the open PR")
+        pr_head = run(["git", "rev-parse", "FETCH_HEAD"], cwd=repo_root).stdout.strip()
+        local_ref = f"refs/heads/{feature_branch}"
+        if git_branch_exists(local_ref, repo_root):
+            result = run(
+                ["git", "merge-base", "--is-ancestor", local_ref, pr_head],
+                cwd=repo_root,
+                check=False,
             )
-        log.step(
-            "branch",
-            f"reset stale {feature_branch} from origin/{plan.context.base_branch}",
-        )
-        git_reset_branch(
-            feature_branch,
-            plan.context.repo_root,
-            f"origin/{plan.context.base_branch}",
-        )
-    elif local_exists:
-        if remote_exists:
-            git_fetch_branch(plan.context.repo_root, feature_branch)
-        log.step("branch", f"checkout existing {feature_branch}")
-        git_checkout_branch(feature_branch, plan.context.repo_root)
-    elif remote_exists:
-        log.step("branch", f"track origin/{feature_branch}")
-        git_checkout_branch(feature_branch, plan.context.repo_root, track_remote=True)
-    else:
-        log.step("branch", f"create {feature_branch} from {plan.context.base_branch}")
-        git_checkout_branch(
-            feature_branch,
-            plan.context.repo_root,
-            create=True,
-            start_point=plan.context.base_branch,
-        )
+            if result.returncode == 1:
+                raise RuntimeError(
+                    f"{feature_branch} has unpublished local commits. "
+                    "Publish or reconcile them before retrying the PR update."
+                )
+            result.check_returncode()
+        return feature_branch, existing_pr_ref, pr_head
 
-    return feature_branch, existing_pr_ref
+    base_branch = plan.context.base_branch
+    branch_exists = git_branch_exists(feature_branch, repo_root) or git_branch_exists(
+        feature_branch, repo_root, remote=True
+    )
+    start_point = base_branch
+    if branch_exists:
+        start_point = f"origin/{base_branch}"
+        if not git_fetch_branch(repo_root, base_branch):
+            raise RuntimeError(f"Failed to fetch {start_point} before resetting {feature_branch}")
+
+    if dry_run:
+        log.step("pr", f"create via {feature_branch} from {start_point}")
+        return feature_branch, None, start_point
+
+    if branch_exists:
+        log.step("branch", f"reset stale {feature_branch} from {start_point}")
+        git_reset_branch(feature_branch, repo_root, start_point)
+    else:
+        log.step("branch", f"create {feature_branch} from {start_point}")
+        git_checkout_branch(feature_branch, repo_root, create=True, start_point=start_point)
+
+    return feature_branch, None, None
+
+
+def read_package_tree(context: UpdateContext, ref: str) -> tuple[list[EbuildName], set[Path]]:
+    cache_dir = Path("metadata/md5-cache") / context.category
+    pkg_dir = context.pkg_path.relative_to(context.repo_root)
+    result = run(
+        ["git", "ls-tree", "-r", "-z", "--name-only", ref, "--", str(pkg_dir), str(cache_dir)],
+        cwd=context.repo_root,
+    )
+    paths = {context.repo_root / path for path in result.stdout.split("\0") if path}
+    ebuilds = []
+    for path in sorted(paths):
+        if path.parent == context.pkg_path and path.suffix == ".ebuild":
+            try:
+                ebuilds.append(parse_ebuild_filename(path))
+            except EbuildParseError:
+                continue
+    return ebuilds, paths
 
 
 def commit_message_for_applied_changes(plan: UpdatePlan, applied_changes: AppliedChanges) -> str:
@@ -558,7 +578,11 @@ def collect_paths_to_stage(
     cache_dir = plan.context.repo_root / "metadata" / "md5-cache" / plan.context.category
     if plan.new_cache_path in refreshed_artifacts.paths and cache_dir.exists():
         for cache_path in sorted(cache_dir.glob(f"{plan.context.name}-*")):
-            if cache_path not in paths_to_add:
+            if cache_path in paths_to_add:
+                continue
+            # Glob prefix also matches sibling packages (t3code-bin for t3code);
+            # only stage cache files that actually belong to this package.
+            if _is_package_cache_file(cache_path, plan.context.name):
                 paths_to_add.append(cache_path)
     paths_to_add.extend(applied_changes.deleted_ebuild_paths)
     paths_to_add.extend(applied_changes.deleted_cache_paths)
@@ -668,6 +692,65 @@ def create_or_update_pr(
         return 1
 
 
+def _is_package_cache_file(cache_path: Path, package_name: str) -> bool:
+    try:
+        return parse_ebuild_filename(f"{cache_path.name}.ebuild").pn == package_name
+    except EbuildParseError:
+        return False
+
+
+def _snapshot_update_dirs(plan: UpdatePlan) -> set[Path]:
+    """Record existing paths in package and cache dirs before applying updates."""
+    existing: set[Path] = set()
+    if plan.context.pkg_path.exists():
+        existing.update(plan.context.pkg_path.iterdir())
+    cache_dir = plan.context.repo_root / "metadata" / "md5-cache" / plan.context.category
+    if cache_dir.exists():
+        existing.update(cache_dir.iterdir())
+    return existing
+
+
+def discard_partial_pr_changes(
+    log: Logger,
+    plan: UpdatePlan,
+    *,
+    preexisting_paths: set[Path] | None = None,
+) -> bool:
+    """Discard uncommitted changes made on the feature branch after a --pr failure.
+
+    Restores tracked files via `git reset --hard HEAD` and removes only
+    update-owned untracked files created by this run, preserving any
+    pre-existing local files (even if ignored or hidden by git config).
+    Returns True if cleanup succeeded, False otherwise.
+    """
+    repo_root = plan.context.repo_root
+    cache_dir = repo_root / "metadata" / "md5-cache" / plan.context.category
+
+    candidates: list[Path] = [plan.new_path, plan.new_cache_path]
+    if preexisting_paths is not None:
+        candidates.append(plan.context.pkg_path / "Manifest")
+        if cache_dir.exists():
+            for cache_path in sorted(cache_dir.glob(f"{plan.context.name}-*")):
+                if _is_package_cache_file(cache_path, plan.context.name):
+                    candidates.append(cache_path)
+
+    try:
+        run(["git", "reset", "--hard", "HEAD"], cwd=repo_root)
+        seen: set[Path] = set()
+        for path in candidates:
+            if path in seen:
+                continue
+            seen.add(path)
+            if preexisting_paths is not None and path in preexisting_paths:
+                continue
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+    except (CalledProcessError, OSError, ValueError) as exc:
+        log.warning(f"Failed to discard partial PR changes: {exc}")
+        return False
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -706,23 +789,62 @@ def main(argv: list[str] | None = None) -> int:
     if args.skip_manifest and plan.context.is_git and not args.skip_git:
         log.error("--skip-manifest cannot be used for git-backed commit/PR runs")
         return 1
-    render_header(log, args, plan)
-
-    if args.dry_run:
-        return render_dry_run(log, args, plan)
 
     feature_branch = plan.context.feature_branch
     existing_pr_ref = None
+    plan_ref = None
     switched_branch = False
+    changes_applied = False
+    preexisting_paths: set[Path] | None = None
+    commit_completed = False
 
     try:
-        if args.pr and plan.context.is_git:
-            feature_branch, existing_pr_ref = prepare_pr_branch(log, plan)
-            switched_branch = (
-                plan.context.original_branch is not None
-                and feature_branch != plan.context.original_branch
+        tree_paths = None
+        if args.pr:
+            feature_branch, existing_pr_ref, plan_ref = prepare_pr_branch(
+                log, plan, dry_run=args.dry_run
+            )
+            if not args.dry_run and not plan_ref:
+                switched_branch = feature_branch != context.original_branch
+            if plan_ref:
+                ebuilds, tree_paths = read_package_tree(context, plan_ref)
+            else:
+                ebuilds = find_ebuilds(context.pkg_path)
+            latest = select_latest_ebuild(ebuilds, exclude_live=True)
+            if not latest:
+                raise ValueError("No non-live ebuilds found on the update branch")
+            if compare_versions(normalized_version, latest.pv) <= 0:
+                log.info(
+                    f"{feature_branch} already contains {latest.pv}; skipping {normalized_version}"
+                )
+                return 0
+
+            plan = build_update_plan(
+                replace(context, ebuilds=ebuilds, latest=latest, feature_branch=feature_branch),
+                normalized_version,
+                keep_old=args.keep_old,
             )
 
+        render_header(log, args, plan)
+        if args.dry_run:
+            return render_dry_run(log, args, plan, tree_paths=tree_paths)
+        if existing_pr_ref and plan_ref:
+            local_exists = git_branch_exists(f"refs/heads/{feature_branch}", context.repo_root)
+            git_checkout_branch(
+                feature_branch,
+                context.repo_root,
+                create=not local_exists,
+                start_point=plan_ref if not local_exists else None,
+            )
+            switched_branch = feature_branch != context.original_branch
+            if local_exists:
+                run(["git", "merge", "--ff-only", plan_ref], cwd=context.repo_root)
+                head = run(["git", "rev-parse", "HEAD"], cwd=context.repo_root).stdout.strip()
+                if head != plan_ref:
+                    raise RuntimeError(f"{feature_branch} changed while preparing the PR update")
+        if args.pr:
+            preexisting_paths = _snapshot_update_dirs(plan)
+        changes_applied = True
         applied_changes = apply_ebuild_update(log, args, plan)
         refreshed_artifacts = update_manifest_and_cache(log, args, plan)
 
@@ -745,6 +867,7 @@ def main(argv: list[str] | None = None) -> int:
         commit_msg = commit_message_for_applied_changes(plan, applied_changes)
 
         commit_changes(log, plan, paths_to_add, message=commit_msg)
+        commit_completed = True
 
         if not args.pr:
             log.rule()
@@ -767,15 +890,24 @@ def main(argv: list[str] | None = None) -> int:
         log.error(str(exc))
         return 1
     finally:
+        cleanup_ok = True
+        if args.pr and changes_applied and not commit_completed:
+            cleanup_ok = discard_partial_pr_changes(log, plan, preexisting_paths=preexisting_paths)
         if switched_branch and plan.context.original_branch:
-            try:
-                log.step("branch", f"return to {plan.context.original_branch}")
-                git_checkout_branch(plan.context.original_branch, plan.context.repo_root)
-            except (CalledProcessError, OSError) as exc:
-                log.error(
-                    "Failed to return to branch "
-                    f"{plan.context.original_branch}: {format_git_error(exc)}"
+            if not cleanup_ok:
+                log.warning(
+                    "Skipping return to "
+                    f"{plan.context.original_branch} because partial PR cleanup failed"
                 )
+            else:
+                try:
+                    log.step("branch", f"return to {plan.context.original_branch}")
+                    git_checkout_branch(plan.context.original_branch, plan.context.repo_root)
+                except (CalledProcessError, OSError) as exc:
+                    log.error(
+                        "Failed to return to branch "
+                        f"{plan.context.original_branch}: {format_git_error(exc)}"
+                    )
 
 
 if __name__ == "__main__":

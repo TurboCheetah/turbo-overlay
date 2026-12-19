@@ -14,6 +14,7 @@ post_review = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(post_review)
 SHA = "a" * 40
 PR = {
+    "state": "open",
     "head": {"sha": SHA, "repo": {"full_name": post_review.REPO}},
     "base": {"ref": "master", "repo": {"full_name": post_review.REPO}},
     "user": {"login": "TurboCheetah"},
@@ -217,11 +218,88 @@ class PostingTests(unittest.TestCase):
                 post_review.post("token", 7, SHA, body, "reply", 123)["url"], "review-url"
             )
 
+    def test_reply_to_non_root_comment_fails_before_posting(self):
+        calls = []
+
+        def fake_api(_token, method, path, payload=None):
+            calls.append((method, path, payload))
+            if path == "/pulls/7":
+                return PR
+            if path == "/pulls/comments/456":
+                return {
+                    "pull_request_url": f"{post_review.API}/pulls/7",
+                    "in_reply_to_id": 123,
+                }
+            raise AssertionError((method, path))
+
+        with (
+            patch.object(post_review, "api", side_effect=fake_api),
+            self.assertRaisesRegex(ValueError, "root review thread"),
+        ):
+            post_review.post("token", 7, SHA, "body", "reply", 456)
+        self.assertFalse(any(method == "POST" for method, _, _ in calls))
+
+    def test_existing_reply_is_updated_not_duplicated(self):
+        body = "## Fix\nRevised <!-- lain-review:" + SHA + " -->"
+        old = {
+            "id": 456,
+            "body": "old <!-- lain-review:" + SHA + " -->",
+            "in_reply_to_id": 123,
+            "user": {"login": post_review.BOT},
+            "html_url": "review-url",
+        }
+        updated = {**old, "body": body}
+        calls = []
+
+        def fake_api(_token, method, path, payload=None):
+            calls.append((method, path, payload))
+            if path == "/pulls/7":
+                return PR
+            if path == "/pulls/comments/123":
+                return {"pull_request_url": f"{post_review.API}/pulls/7"}
+            if path.startswith("/pulls/7/comments?"):
+                return [old]
+            if method == "PATCH" and path == "/pulls/comments/456":
+                self.assertEqual(payload, {"body": body})
+                return updated
+            if path == "/pulls/comments/456":
+                return updated
+            raise AssertionError((method, path))
+
+        with patch.object(post_review, "api", side_effect=fake_api):
+            self.assertEqual(
+                post_review.post("token", 7, SHA, body, "reply", 123)["url"], "review-url"
+            )
+        self.assertIn(("PATCH", "/pulls/comments/456", {"body": body}), calls)
+        self.assertFalse(any(method == "POST" for method, _, _ in calls))
+
+    def test_closed_pr_fails_before_mutation(self):
+        for state in ("closed", None):
+            closed = {k: v for k, v in PR.items() if k != "state"}
+            if state is not None:
+                closed["state"] = state
+            with (
+                patch.object(post_review, "api", return_value=closed) as mocked,
+                self.assertRaisesRegex(ValueError, "not open"),
+            ):
+                post_review.post("token", 7, SHA, "body", "summary")
+            mocked.assert_called_once_with("token", "GET", "/pulls/7")
+
     def test_duplicate_replies_fail_closed(self):
-        body = "body"
+        body = f"new <!-- lain-review:{SHA} -->"
         dup = [
-            {"id": 1, "body": body, "in_reply_to_id": 123, "user": {"login": post_review.BOT}},
-            {"id": 2, "body": body, "in_reply_to_id": 123, "user": {"login": post_review.BOT}},
+            {
+                "id": 1,
+                "body": f"one <!-- lain-review:{SHA} -->",
+                "in_reply_to_id": 123,
+                "user": {"login": post_review.BOT},
+            },
+            {
+                "id": 2,
+                "body": f"two <!-- lain-review:{SHA} -->",
+                "in_reply_to_id": 123,
+                "user": {"login": post_review.BOT},
+            },
         ]
 
         def fake_api(_token, method, path, payload=None):
