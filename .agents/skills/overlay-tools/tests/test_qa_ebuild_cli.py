@@ -2003,9 +2003,13 @@ def test_manifest_omits_portage_ignored_files_but_still_validates_paths(tmp_path
         path.touch()
     assert run(root, capsys, "--all")[0] == 0
     (package / "files/subdir").mkdir()
-    (package / "files/subdir/digest-foo.patch").touch()
+    required = package / "files/subdir/digest-foo.patch"
+    required.touch()
     status, report = run(root, capsys, "--all")
-    assert status == 1 and report["findings"][0]["message"] == "Missing AUX Manifest record"
+    assert status == 1
+    (finding,) = report["findings"]
+    assert finding["path"] == str(required)
+    assert finding["message"] == "Missing AUX Manifest record"
     (package / "files/.escape").symlink_to(tmp_path / "outside")
     assert run(root, capsys, "--all")[0] == 2
 
