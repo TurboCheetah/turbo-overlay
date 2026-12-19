@@ -1,12 +1,13 @@
 ---
 name: overlay-tools
-description: Gentoo overlay maintenance tools. Use /check-updates to find outdated packages, /update-ebuild to bump versions, /test-ebuild to run an ebuild's Portage phases in Docker.
+description: Inspect Gentoo overlays, maintain binary ebuilds, check upstream updates, and validate packages with local QA and Docker phase tests.
 license: MIT
 metadata:
   audience: maintainers
   workflow: gentoo-overlay
 aliases:
   - check-updates
+  - create-ebuild
   - update-ebuild
   - test-ebuild
 ---
@@ -78,9 +79,12 @@ matches no package warns on stderr and exits `2`.
 ### create-ebuild
 
 For first-time binary packaging, read [the creator guide](docs/create-ebuild.md).
-`bin/create-ebuild` previews by default; only explicit `--write` creates a new
-package. Supply maintainer identity and release/license data instead of inferring
-them. Treat generated files as incomplete starters. Review layout, dependencies
+Run `.agents/skills/overlay-tools/bin/create-ebuild` from the repository root
+with an explicit `--overlay-path` and one of `binary-direct`, `binary-deb` or
+`binary-appimage-intact`. Preview first. Redirect stdout for plain ebuild and
+XML text. Repeat with `--write` only when package creation is requested.
+Supply maintainer identity and release/license data instead of inferring them.
+Treat generated files as incomplete starters. Review layout, dependencies
 and redistribution rights before manually generating a Manifest or running
 trusted phases. Existing packages are never overwritten; writes require Linux
 `renameat2(RENAME_NOREPLACE)` support.

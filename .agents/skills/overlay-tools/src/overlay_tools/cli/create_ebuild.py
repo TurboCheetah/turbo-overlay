@@ -6,7 +6,31 @@ import argparse
 import sys
 from pathlib import Path
 
-from overlay_tools.core.create import build_plan, report, write_plan
+from overlay_tools.core.create import CreatePlan, build_plan, review_steps, write_plan
+from overlay_tools.core.logging import terminal_console
+
+
+def print_report(plan: CreatePlan, *, written: bool) -> None:
+    title = "Written starter only." if written else "Preview only. Use --write to create files."
+    console = terminal_console()
+    if console:
+        from rich.syntax import Syntax
+
+        console.print(title, style="success" if written else "warning")
+    else:
+        print(title)
+    for filename, content in plan.artifacts.items():
+        path = f"{plan.atom}/{filename}"
+        if console:
+            console.print(path, style="accent", soft_wrap=True)
+            lexer = "bash" if filename.endswith(".ebuild") else "xml"
+            source = Syntax(content, lexer, background_color="default", theme="ansi_dark")
+            console.print(source.highlight(content.rstrip()), soft_wrap=True)
+        else:
+            print(f"--- {path} ---", content.rstrip(), sep="\n")
+    if console:
+        console.print("Review before installing", style="warning")
+    print(review_steps(plan))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -57,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.write:
             write_plan(plan)
-        print(report(plan, written=args.write))
+        print_report(plan, written=args.write)
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

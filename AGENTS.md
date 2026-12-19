@@ -57,6 +57,12 @@ Located at `.agents/skills/overlay-tools/`. Requires [uv](https://github.com/ast
 .agents/skills/overlay-tools/bin/check-updates --json
 ```
 
+### Create a Binary Package
+
+Use [create-ebuild](.agents/skills/overlay-tools/docs/create-ebuild.md) to
+preview a new binary ebuild and metadata.xml. Only `--write` creates files.
+Review the starter before generating its Manifest and cache.
+
 ### Bump Package Version
 
 ```bash

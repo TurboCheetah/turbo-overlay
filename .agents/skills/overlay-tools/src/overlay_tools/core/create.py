@@ -523,12 +523,9 @@ def write_plan(plan: CreatePlan) -> None:
         raise ValueError(f"published starter retained at {directory_path}" + detail)
 
 
-def report(plan: CreatePlan, *, written: bool = False) -> str:
-    lines = ["Written starter only." if written else "Preview only. Use --write to create files."]
-    for filename, content in plan.artifacts.items():
-        lines.extend([f"--- {plan.atom}/{filename} ---", content.rstrip()])
+def review_steps(plan: CreatePlan) -> str:
     ebuild = next(name for name in plan.artifacts if name.endswith(".ebuild"))
-    lines.extend(
+    return "\n".join(
         [
             "Not an installable package yet. Review trusted upstream layout and dependencies.",
             "Review an immutable release-specific upstream URL; syntax cannot prove immutability.",
@@ -547,4 +544,3 @@ def report(plan: CreatePlan, *, written: bool = False) -> str:
             "No downloads, Manifest/cache writes, ebuild execution or host installation performed.",
         ]
     )
-    return "\n".join(lines)

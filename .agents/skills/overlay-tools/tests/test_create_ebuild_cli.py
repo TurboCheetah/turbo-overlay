@@ -2844,3 +2844,24 @@ def test_two_real_cli_writers_publish_exactly_one_complete_package(overlay, tmp_
     assert [p.name for p in category.iterdir()] == ["example-bin"]
     package = category / "example-bin"
     assert sorted(p.name for p in package.iterdir()) == ["example-bin-1.2.3.ebuild", "metadata.xml"]
+
+
+def test_terminal_preview_preserves_source_and_respects_no_color(overlay, monkeypatch, capsys):
+    import re
+    import sys
+
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setenv("COLUMNS", "36")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    args = arguments(overlay, "--description", "[bold]example[/bold]")
+    assert invoke(args) == 0
+    styled = capsys.readouterr().out
+    assert "\x1b[" in styled
+    text = re.sub(r"\x1b\[[0-9;]*m", "", styled)
+    assert "DESCRIPTION='[bold]example[/bold]'" in text
+    assert "<email>owner@example.org</email>" in text
+    assert "pkgcheck scan -f latest dev-util/example-bin" in text
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert invoke(args) == 0
+    assert "\x1b" not in capsys.readouterr().out
