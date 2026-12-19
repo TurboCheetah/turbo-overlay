@@ -14,7 +14,7 @@ S="${WORKDIR}"
 LICENSE=@@LICENSE@@
 SLOT="0"
 KEYWORDS=@@KEYWORDS@@
-RESTRICT="mirror strip"
+RESTRICT="mirror bindist strip"
 QA_PREBUILT=@@QA_PREBUILT@@
 
 # TODO: determine runtime dependencies, bundled libraries and /opt layout.

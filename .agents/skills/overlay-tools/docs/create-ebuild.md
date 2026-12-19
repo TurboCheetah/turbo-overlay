@@ -88,10 +88,11 @@ choice, not detected architecture or proof of compatibility.
   `newbin`. It never executes a vendor extractor. It declares `sys-fs/fuse:0`,
   but that is not a complete runtime dependency list.
 
-All templates disable configure/compile work, use `RESTRICT="mirror strip"`,
+All templates disable configure/compile work, use `RESTRICT="mirror bindist strip"`,
 and declare the installed binary's `QA_PREBUILT` path. They produce no desktop
 files, icons, metainfo, license texts, Manifest or metadata cache. Review
-redistribution rights before changing mirror restrictions.
+redistribution rights before changing restrictions. Remove `bindist` only after
+confirming that upstream permits binary redistribution.
 
 ## Validation and writes
 
@@ -162,8 +163,13 @@ package at once. An existing or concurrently created target is never replaced,
 even an empty directory. Linux/libc/filesystem support for that operation is
 required; failure does not fall back to an overwriting rename.
 
-On an I/O or verification failure, cleanup unlinks only recorded file identities
-and removes empty owned directories without recursive traversal. This includes
+The creator keeps a descriptor open for each artifact through rollback so a
+replacement cannot reuse its inode.
+On failure, cleanup moves each owned file to a fresh private name with
+`RENAME_NOREPLACE` and checks its identity again before unlinking. If the
+entry changed, cleanup tries to restore it without overwriting anything.
+A conflict leaves the claimed file for manual recovery. Cleanup removes
+empty owned directories without recursive traversal. This includes
 failures syncing the category after the publish rename and failures in the final
 checks after publication. The rename is recorded before attempting its directory
 sync, so rollback uses the published package name even when that sync fails.
@@ -195,6 +201,13 @@ Exit codes are `0` for a successful preview or write, `1` for validation or I/O
 refusal, `2` for argument errors, and `127` for an unprepared launcher environment.
 
 ## Finish the package manually
+
+The starter preserves the literal source URL. A version bump can otherwise
+rename the distfile while still downloading the old release. Before enabling
+automatic updates, adapt `SRC_URI` to use `${PV}` or a reviewed `${MY_PV}`
+mapping and verify that a trial bump downloads the new release. For a manual
+pin, register the atom and reason in `metadata/update-exclusions.json` before
+committing the package. The creator never edits that policy.
 
 Before executing any ebuild phase, confirm an immutable release-specific source
 with upstream and review the artifact type, extracted layout, command name,

@@ -4,7 +4,8 @@ Shared Python library for turbo-overlay maintenance scripts.
 
 ## Installation
 
-No installation required. Scripts use `uv run` to manage dependencies automatically.
+Prepare the tools environment once from the repository root with
+`uv sync --locked --group dev --project .agents/skills/overlay-tools`.
 
 **Prerequisite**: Install [uv](https://github.com/astral-sh/uv)
 
@@ -39,7 +40,7 @@ unchanged.
 
 ### Create a binary package starter
 
-`bin/create-ebuild` previews an ebuild and metadata XML by default. Read
+`.agents/skills/overlay-tools/bin/create-ebuild` previews an ebuild and metadata XML by default. Read
 [the creator guide and complete preview example](docs/create-ebuild.md#preview-and-write)
 before using its explicit `--write` mode. Required inputs are the exact
 unversioned `category/package`, an existing overlay root via `--overlay-path`,

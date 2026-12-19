@@ -277,7 +277,7 @@ def test_explicit_write_creates_only_reviewable_ebuild_and_metadata(overlay, cap
     assert "EAPI=8" in text
     assert "KEYWORDS='~amd64'" in text
     assert "QA_PREBUILT='usr/bin/example'" in text
-    assert 'RESTRICT="mirror strip"' in text
+    assert 'RESTRICT="mirror bindist strip"' in text
     assert "Written starter only" in capsys.readouterr().out
     assert sorted(path.name for path in (overlay / "dev-util").iterdir()) == ["example-bin"]
 
@@ -388,6 +388,7 @@ def test_templates_generate_only_the_selected_binary_strategy(
     assert invoke(args) == 0
     text = (overlay / "dev-util/example-bin/example-bin-1.2.3.ebuild").read_text()
     assert required in text
+    assert 'RESTRICT="mirror bindist strip"' in text
     assert "QA_PREBUILT='usr/bin/custom-tool'" in text
     assert "@@" not in text
     assert "chromium-2" not in text
@@ -398,7 +399,10 @@ def test_templates_generate_only_the_selected_binary_strategy(
     if template == "binary-appimage-intact":
         assert "src_unpack() { :; }" in text
         assert 'newbin "${DISTDIR}/${P}.AppImage"' in text
-    assert "--expect usr/bin/custom-tool" in capsys.readouterr().out
+    report = capsys.readouterr().out
+    assert "--expect usr/bin/custom-tool" in report
+    assert "${PV} or ${MY_PV} in SRC_URI" in report
+    assert "metadata/update-exclusions.json" in report
     import subprocess
 
     syntax = subprocess.run(
@@ -716,7 +720,9 @@ def test_category_cleanup_reports_exact_concurrent_residual_paths(
             assert not os.readlink(entry).startswith(str(overlay))
 
 
-@pytest.mark.parametrize("mutation", ["unknown-file", "replaced-file", "replaced-target"])
+@pytest.mark.parametrize(
+    "mutation", ["unknown-file", "replaced-file", "recreated-file", "replaced-target"]
+)
 def test_postrename_fsync_failure_preserves_unknown_entries_with_published_paths(
     overlay, tmp_path, monkeypatch, capsys, mutation
 ):
@@ -739,8 +745,11 @@ def test_postrename_fsync_failure_preserves_unknown_entries_with_published_paths
             failed = True
             if mutation == "unknown-file":
                 (target / "unknown").write_bytes(b"other writer\x00\xff")
-            elif mutation == "replaced-file":
-                artifact.rename(tmp_path / "original-artifact")
+            elif mutation in {"replaced-file", "recreated-file"}:
+                if mutation == "recreated-file":
+                    artifact.unlink()
+                else:
+                    artifact.rename(tmp_path / "original-artifact")
                 artifact.write_bytes(b"other writer\x00\xff")
             else:
                 target.rename(moved)
@@ -2261,7 +2270,7 @@ def test_failed_postpublication_verification_preserves_and_reports_residual_outp
         return real_open(path, flags, *args, **kwargs)
 
     def fail_unlink(path, *args, **kwargs):
-        if failed and mutation == "unlink-failure" and path == artifact.name:
+        if failed and mutation == "unlink-failure" and not artifact.exists():
             raise OSError("simulated cleanup unlink failure")
         return real_unlink(path, *args, **kwargs)
 
@@ -2865,3 +2874,26 @@ def test_terminal_preview_preserves_source_and_respects_no_color(overlay, monkey
     monkeypatch.setenv("NO_COLOR", "1")
     assert invoke(args) == 0
     assert "\x1b" not in capsys.readouterr().out
+
+
+def test_rollback_rechecks_ownership_after_claim(overlay, monkeypatch, capsys):
+    from overlay_tools.core import create
+
+    original = create.rename_exclusive
+    category = overlay / "dev-util"
+
+    def swap(directory_fd, source, target):
+        if target == "example-bin":
+            raise OSError("publication failed")
+        if source.endswith(".ebuild"):
+            artifact = next(category.glob(".create-ebuild-*")) / source
+            artifact.rename(overlay / "saved")
+            artifact.write_text("replacement")
+        original(directory_fd, source, target)
+
+    monkeypatch.setattr(create, "rename_exclusive", swap)
+    assert invoke(arguments(overlay, "--write")) == 1
+    error = capsys.readouterr().err
+    artifact = next(category.glob(".create-ebuild-*/*.ebuild"))
+    assert str(artifact) in error and "publication failed" in error
+    assert artifact.read_text() == "replacement"

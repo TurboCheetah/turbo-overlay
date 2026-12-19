@@ -312,6 +312,22 @@ def same_entry(parent_fd: int, name: str, expected: tuple[int, int]) -> bool:
         return False
 
 
+def remove_artifact(directory_fd: int, name: str, expected: tuple[int, int]) -> None:
+    # Claim the entry under a private name before deciding whether to delete it.
+    if not same_entry(directory_fd, name, expected):
+        return
+    claimed = f".rollback-{secrets.token_hex(16)}"
+    rename_exclusive(directory_fd, name, claimed)
+    removed = False
+    try:
+        if same_entry(directory_fd, claimed, expected):
+            os.unlink(claimed, dir_fd=directory_fd)
+            removed = True
+    finally:
+        if not removed:
+            rename_exclusive(directory_fd, claimed, name)
+
+
 def check_attached(plan: CreatePlan, category_fd: int, category: str) -> None:
     root_fd = open_root(plan.root)
     errors: list[str] = []
@@ -344,6 +360,7 @@ def write_plan(plan: CreatePlan) -> None:
     stage_identity: tuple[int, int] | None = None
     stage_owned = False
     created_files: dict[str, tuple[int, int]] = {}
+    pins: dict[str, int] = {}
     cleanup_errors: list[str] = []
     failure: Exception | None = None
 
@@ -385,6 +402,8 @@ def write_plan(plan: CreatePlan) -> None:
             output = None
             artifact_path = plan.root / category / stage / filename
             try:
+                # Keep the inode allocated until rollback can no longer unlink it.
+                pins[filename] = os.dup(fd)
                 created_files[filename] = identity(os.fstat(fd))
                 output = os.fdopen(fd, "w", encoding="utf-8", newline="\n")
                 output.write(content)
@@ -445,8 +464,7 @@ def write_plan(plan: CreatePlan) -> None:
         if failure is not None and stage_fd is not None:
             for filename, expected in created_files.items():
                 try:
-                    if same_entry(stage_fd, filename, expected):
-                        os.unlink(filename, dir_fd=stage_fd)
+                    remove_artifact(stage_fd, filename, expected)
                 except OSError as exc:
                     cleanup_errors.append(f"{directory_path / filename}: {exc}")
             try:
@@ -460,6 +478,8 @@ def write_plan(plan: CreatePlan) -> None:
                     cleanup_close(scan_fd, directory_path, cleanup_errors)
             except OSError as exc:
                 cleanup_errors.append(f"{directory_path}: cannot inspect residual entries: {exc}")
+        for filename, pin in pins.items():
+            cleanup_close(pin, directory_path / filename, cleanup_errors)
         if stage_fd is not None:
             cleanup_close(stage_fd, directory_path, cleanup_errors)
         if category_fd is not None:
@@ -529,6 +549,9 @@ def review_steps(plan: CreatePlan) -> str:
         [
             "Not an installable package yet. Review trusted upstream layout and dependencies.",
             "Review an immutable release-specific upstream URL; syntax cannot prove immutability.",
+            "Before automation, use ${PV} or ${MY_PV} in SRC_URI and verify a bump fetches",
+            "the new release, or pin the package in metadata/update-exclusions.json.",
+            "Remove bindist only after confirming binary redistribution is allowed.",
             "URL suffixes are unpacking hints only; inspect artifact type and set S/binary path.",
             "Missing artifacts: Manifest, any required desktop/icon assets; cache not generated.",
             "Review license availability and redistribution rights; add dependencies and assets.",
