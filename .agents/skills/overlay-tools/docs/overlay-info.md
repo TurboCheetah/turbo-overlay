@@ -31,14 +31,23 @@ provide its isolated startup or its own-source import guarantee.
 
 ## Output and bounds
 
-Text is the default. In a color terminal, aligned columns show categories in
-cyan, packages in magenta and counts in green. Versions appear in yellow,
-including ebuild versions under `--full`. Red marks nonzero truncation counts
-and a dirty checkout. Set `NO_COLOR=1` or redirect stdout for plain text.
-`--json` emits one JSON object with `schema_version: 1`.
-Both formats report the same information, sorted independently of directory
-iteration order. Each invocation reads the current files. There is no context
-cache, generated inventory file, or installed Portage configuration change.
+In a color terminal, the top panel shows the checkout, Git state and totals.
+Category and package tables sit side by side when they fit and stack on narrow
+terminals. Cyan identifies categories, magenta identifies package names, green
+marks counts and yellow highlights versions. A dirty checkout and omitted items
+stand out in red. Use `--full` to see every ebuild path and version.
+At 70 columns or wider, the full package table also groups versions by package.
+Versions follow file path order, so the last entry may be an older revision.
+
+The terminal view hides unset configuration options, combines overlapping
+policy samples and labels inactive exclusions. It groups suggested checks by
+working directory and flags commands that require a trusted ebuild.
+Set `NO_COLOR=1` or redirect stdout for the detailed plain text report.
+`--json` emits one JSON object with `schema_version: 1` and includes all
+fields, including explicit nulls and separate exclusion samples.
+All views use the same current checkout data and deterministic inventory order.
+There is no context cache, generated inventory file, or installed Portage
+configuration change.
 
 The bounded inventory, configuration, local eclass and policy lists use the
 shape below. The `verification` and `string_truncations` arrays are complete

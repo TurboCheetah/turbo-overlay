@@ -32,7 +32,9 @@ It reads current files and never runs the suggested commands.
 
 Read `checkout.git.status`, list `truncated` counts and `string_truncations`
 before acting on the summary. Request `--json --full` for exact values, masks
-and complete configuration when needed. Omit `--json` for an interactive view.
+and complete configuration when needed. Omit `--json` for interactive
+inventory tables. The terminal groups overlapping policy entries and hides
+unset configuration fields. Use JSON when comparing exact values.
 See [the context guide](docs/overlay-info.md) for limits and one-time setup.
 
 ### check-updates
@@ -170,7 +172,8 @@ preserves those commits for manual recovery.
 Run local read-only QA before a phase test. Use a trusted launcher and pass the
 checkout under review explicitly. For automation, request `--json` and inspect
 `status`, `findings`, `package_coverage` and `skipped` even on a pass. Terminal
-output groups common coverage and lists package exceptions separately.
+tables show common coverage, per-package exceptions and reasons for skipped
+checks. Read the skipped checks even when the status panel says PASS.
 
 ```bash
 .agents/skills/overlay-tools/bin/qa-ebuild --overlay-path /path/to/pr-checkout category/package

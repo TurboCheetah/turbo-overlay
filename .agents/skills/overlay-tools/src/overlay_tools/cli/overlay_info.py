@@ -9,61 +9,19 @@ from pathlib import Path
 from typing import Any
 
 from overlay_tools.core.context import SUMMARY_OUTPUT_BYTES, generate_context
-from overlay_tools.core.ebuilds import parse_ebuild_filename
 from overlay_tools.core.errors import OverlayToolsError
 from overlay_tools.core.logging import terminal_console
 
 
 def render_text(context: dict[str, Any]) -> str:
-    console = terminal_console()
+    if console := terminal_console():
+        from overlay_tools.cli._context_report import print_context
 
-    def paint(text: str, style: str) -> str:
-        # Only named ANSI colors. Checkout data is always literal, never Rich markup.
-        return console.get_style(style).render(text) if console else text
+        with console.capture() as output:
+            print_context(console, context)
+        return output.get().removesuffix("\n")
 
-    def literal(text: str) -> str:
-        return json.dumps(text, ensure_ascii=True)[1:-1]
-
-    def atom(name: str) -> str:
-        category, slash, package = name.partition("/")
-        return paint(category, "info") + slash + paint(package, "package")
-
-    def field(key: str, value: Any) -> str:
-        text = json.dumps(value, ensure_ascii=True)
-        if not console:
-            return text
-        if key == "atom":
-            return atom(literal(value))
-        if value is None:
-            return paint(text, "dim")
-        if key in {"dirty", "reason_truncated", "truncated", "unresolved_count"}:
-            return paint(text, "bold bright_red" if value else "dim")
-        if isinstance(value, bool):
-            return paint(text, "success" if value else "dim")
-        if key in {"profile", "schema_version", "revision", "value"}:
-            return paint(text, "version.new")
-        if isinstance(value, int):
-            return paint(text, "success")
-        if key == "status":
-            return paint(text, "success" if value == "checked" else "warning")
-        if key in {"name", "command"}:
-            return paint(text, "accent")
-        return text
-
-    lines = [paint("Overlay context", "accent")]
-
-    def inventory(label: str, items: list[dict[str, Any]], pad: str) -> None:
-        categories = label == "categories"
-        key, heading = ("name", "Category") if categories else ("atom", "Package")
-        names = [literal(item[key]) for item in items]
-        columns = ("package_count", "ebuild_count") if categories else ("ebuild_count",)
-        headers = ("   Packages" if categories else "") + "    Ebuilds"
-        width = max(len(heading), max(map(len, names)))
-        lines.append(pad + paint(heading.ljust(width) + headers, "bold"))
-        for name, item in zip(names, items, strict=True):
-            title = paint(name, "info") if categories else atom(name)
-            counts = paint("".join(f"{item[col]:>11}" for col in columns), "success")
-            lines.append(pad + title + " " * (width - len(name)) + counts)
+    lines = ["Overlay context"]
 
     def append(label: str, value: Any, indent: int = 0) -> None:
         display = label if "/" in label else label.replace("_", " ")
@@ -71,51 +29,21 @@ def render_text(context: dict[str, Any]) -> str:
             display = json.dumps(display)
         pad = "  " * indent
         prefix = pad + display
-        style = "info" if indent else "accent"
         if isinstance(value, dict) and {"items", "total", "truncated"} <= value.keys():
-            total = field("total", value["total"])
-            omitted = paint(
-                f"{value['truncated']} truncated",
-                "bold bright_red" if value["truncated"] else "dim",
-            )
-            if not value["total"]:
-                lines.append(paint(f"{prefix}: 0 total, 0 truncated", "dim"))
-            else:
-                lines.append(f"{paint(prefix, style)}: {total} total, {omitted}")
+            lines.append(f"{prefix}: {value['total']} total, {value['truncated']} truncated")
             value = value["items"]
         elif isinstance(value, dict):
-            lines.append(paint(f"{prefix}:", style))
+            lines.append(f"{prefix}:")
             for key, child in value.items():
                 append(key, child, indent + 1)
             return
         elif isinstance(value, list):
-            lines.append(paint(f"{prefix}:", style))
+            lines.append(f"{prefix}:")
         else:
-            lines.append(f"{prefix}: {field(label, value)}")
-            return
-        pad += "  "
-        if console and label in {"categories", "packages"} and value:
-            inventory(label, value, pad)
+            lines.append(f"{prefix}: {json.dumps(value, ensure_ascii=True)}")
             return
         for item in value:
-            if console and isinstance(item, dict):
-                row = "  ".join(
-                    f"{key.replace('_', ' ')}: {field(key, val)}" for key, val in item.items()
-                )
-            elif console and label == "ebuilds":
-                parent, filename = item.rsplit("/", 1)
-                parsed = parse_ebuild_filename(filename)
-                row = (
-                    atom(literal(parent))
-                    + "/"
-                    + paint(literal(parsed.pn), "package")
-                    + "-"
-                    + paint(literal(parsed.pv), "version.new")
-                    + ".ebuild"
-                )
-            else:
-                row = json.dumps(item, ensure_ascii=True)
-            lines.append(pad + row)
+            lines.append(pad + "  " + json.dumps(item, ensure_ascii=True))
 
     for key, value in context.items():
         append(key, value)
