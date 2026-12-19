@@ -350,6 +350,27 @@ def test_run_ebuild_copies_private_overlay_readable(tmp_path: Path) -> None:
     assert snapshot(source) == before
 
 
+def test_package_checks_read_registry_from_mount_before_copy(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    overlay(source)
+    (source / "metadata").mkdir()
+    (source / "metadata/test-assertions.json").write_text(
+        '{"version":1,"packages":{"=dev-util/t3code-nightly-bin-1":'
+        '[{"kind":"type","type":"file","path":"usr/bin/tool"}]}}'
+    )
+    result = run_ebuild_main(
+        tmp_path,
+        EBUILD,
+        "--",
+        "--package-checks",
+        OVERLAY_SOURCE=str(source),
+        OVERLAY_REPO=str(tmp_path / "copy"),
+    )
+    assert result.returncode == 0, result.stderr
+    assert "OK: type usr/bin/tool" in result.stdout
+
+
 def test_run_ebuild_copy_failure_exits_2(tmp_path: Path) -> None:
     result = run_ebuild_main(
         tmp_path,
@@ -365,3 +386,17 @@ def test_run_ebuild_main_requires_make_profile(tmp_path: Path) -> None:
     result = run_ebuild_main(tmp_path, EBUILD, PORTAGE_CONFIGROOT=str(tmp_path / "empty"))
     assert result.returncode == 2
     assert "Stage3 has no make.profile" in result.stderr
+
+
+@pytest.mark.parametrize(("code", "label"), [(0, "PASS"), (17, "FAIL (exit 17)")])
+def test_terminal_summary_preserves_docker_result(tmp_path, monkeypatch, capsys, code, label):
+    import sys
+
+    fake_docker(monkeypatch, run=code)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    args = ["--overlay-path", str(overlay(tmp_path)), "--expect-executable", "usr/bin/app"]
+    assert test_ebuild.main([*args, EBUILD]) == code
+    text = capsys.readouterr().out
+    assert "Staged checks requested: 1" in text and label in text and "\x1b[" in text
