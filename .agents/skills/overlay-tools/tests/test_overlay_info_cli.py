@@ -2009,13 +2009,19 @@ def test_terminal_summary_preserves_limits_and_json(tmp_path, capsys, monkeypatc
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("COLUMNS", "100")
     code, output = invoke(root, capsys)
     assert code == 0 and "\x1b[" in output.out
     assert "\x1b[36mdev-util\x1b[0m/\x1b[1;35meditor\x1b[0m" in output.out
     assert re.search(r"\x1b\[1;32m +2\x1b\[0m", output.out)
     plain = re.sub(r"\x1b\[[0-9;]*m", "", output.out)
-    assert re.search(r"Category +Packages +Ebuilds", plain)
+    assert re.search(r"Category +Packages +Ebuilds +Package +Ebuilds", plain)
+    assert "2 categories   2 packages   3 ebuilds" in plain
+    assert "unchecked" in plain and "8 × 3" in plain
     assert re.search(r"dev-util/editor +2\n", plain)
+    code, full = invoke(root, capsys, "--full")
+    assert code == 0 and "Versions" in full.out
+    assert re.search(r"dev-util/editor +2 +1  2", re.sub(r"\x1b\[[0-9;]*m", "", full.out))
     code, data = invoke(root, capsys, "--json")
     assert code == 0 and json.loads(data.out)["inventory"]["package_count"] == 2
     monkeypatch.setattr(overlay_info, "SUMMARY_OUTPUT_BYTES", len(output.out.encode()) - 1)
@@ -2098,10 +2104,38 @@ def test_terminal_versions_and_untrusted_names_are_literal(tmp_path, monkeypatch
     code, result = invoke(root, capsys, "--full")
     assert code == 0 and "[bold]:rocket:" in result.out
     plain_rows = re.sub(r"\x1b\[[0-9;]*m", "", result.out).splitlines()
-    rows = [row for row in plain_rows if re.fullmatch(r"    [^ ]+/[^ ]+ +[0-9]+", row)]
+    rows = [row for row in plain_rows if re.fullmatch(r"[^ ]+/[^ ]+ +[0-9]+", row)]
+    assert all(len(row) <= 28 and "…" not in row for row in rows)
+    assert not any("Category" in row and "Package" in row for row in plain_rows)
+    assert "dev-util/[bold]:rocket:/tool-2.3-r1.ebuild" in plain_rows
     assert len(rows) == 3 and len(set(map(len, rows))) == 1
     assert "\x1b[1;33m2.3-r1\x1b[0m.ebuild" in result.out
     monkeypatch.setenv("NO_COLOR", "1")
     code, plain = invoke(root, capsys, "--full")
     assert code == 0 and "\x1b" not in plain.out
     assert '"dev-util/[bold]:rocket:/tool-2.3-r1.ebuild"' in plain.out
+
+
+@pytest.mark.parametrize("width", [44, 100])
+def test_terminal_exclusions_merge_samples_and_keep_warnings(tmp_path, monkeypatch, capsys, width):
+    root = make_overlay(tmp_path)
+    policy = {f"app-test/pkg{i}": f"Inactive reason {i}" for i in range(11)}
+    policy["dev-util/editor"] = "[bold]manual[/bold] :rocket:\x1b[2J"
+    policy["net-im/chat"] = "x" * 250
+    (root / "metadata/update-exclusions.json").write_text(json.dumps(policy))
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setenv("COLUMNS", str(width))
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    code, output = invoke(root, capsys)
+    assert code == 0 and "\x1b[2J" not in output.out, output.err
+    text = re.sub(r"\x1b\[[0-9;]*m", "", output.out)
+    assert "2 active of 13" in text and "(inactive)" in text
+    assert text.count("[bold]manual[/bold] :rocket:") == 1
+    assert "Exclusions omitted 1" in text and "--full" in text
+    assert "Shortened values" in text and "+10 characters" in text
+    assert "…" not in text
+    code, output = invoke(root, capsys, "--full")
+    assert code == 0 and output.out.count("[bold]manual[/bold] :rocket:") == 1
+    assert "Shortened values" not in output.out

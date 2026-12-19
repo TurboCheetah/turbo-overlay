@@ -67,18 +67,28 @@ def print_report(report: Report, *, json_output: bool = False) -> None:
     if json_output:
         print(json.dumps(report.to_dict(), sort_keys=True))
     elif console := terminal_console():
-        from rich.table import Table
+        from rich.columns import Columns
+        from rich.panel import Panel
         from rich.text import Text
+
+        from overlay_tools.cli._tables import package_name, report_table
 
         def literal(value: str) -> str:
             return value if value.isprintable() else repr(value)
 
         status = report.status
         style = {"PASS": "success", "FAIL": "error", "INCONCLUSIVE": "warning"}[status]
-        console.print(
-            Text(status, style),
-            f"Examined {len(report.packages)} of {len(report.selected_packages)} selected packages",
+        summary = Text.assemble(
+            (status, style),
+            f"   Packages examined   {len(report.packages)} of {len(report.selected_packages)}",
         )
+        if report.findings:
+            errors = sum(item.severity == "error" for item in report.findings)
+            if errors:
+                summary.append(f"   Errors {errors}", "error")
+            if advisories := len(report.findings) - errors:
+                summary.append(f"   Advisories {advisories}", "warning")
+        console.print(Panel(summary, title="Local QA", title_align="left", border_style=style))
         for finding in report.findings:
             severity = "error" if finding.severity == "error" else "warning"
             console.print(
@@ -86,25 +96,43 @@ def print_report(report: Report, *, json_output: bool = False) -> None:
             )
             console.print("  " + literal(finding.message))
         if report.selected_packages:
-            console.print(", ".join(map(literal, report.selected_packages)), style="package")
-            table = Table.grid(padding=(0, 2))
-            table.add_column(style="info")
-            table.add_column()
+            console.print("Selected packages", style="bold")
+            console.print(
+                Columns(
+                    [package_name(literal(atom)) for atom in report.selected_packages],
+                    column_first=True,
+                    padding=(0, 3),
+                )
+            )
+            console.print()
+            table = report_table()
+            table.add_column("Check", style="info", overflow="fold")
+            table.add_column("Coverage", overflow="fold")
             for check, result in report.coverage.items():
-                table.add_row(check.replace("_", " ").capitalize(), result.replace("-", " "))
+                if result in {"not-run", "unchecked"}:
+                    color = "dim"
+                elif result in {"missing-manifest", "failed", "unavailable", "partial"}:
+                    color = "warning"
+                else:
+                    color = "default"
+                label = check.replace("_", " ").capitalize()
+                label = label.replace(" xml", " XML").replace(" dist", " DIST")
+                table.add_row(label, Text(result.replace("-", " ").replace("eapi", "EAPI"), color))
                 for atom, coverage in report.package_coverage.items():
                     if check in coverage and coverage[check] != result:
                         table.add_row("", Text(f"{literal(atom)}  {coverage[check]}", "warning"))
             console.print(table)
         if report.skipped:
-            console.print("Skipped", style="warning")
+            console.print()
+            skipped = report_table()
+            skipped.add_column("Skipped", style="warning", overflow="fold")
+            skipped.add_column("Reason", overflow="fold")
             for item in report.skipped:
-                console.print(
-                    " ",
-                    item["check"].replace("_", " "),
-                    literal(item.get("path", "")),
-                    literal(item["reason"]),
-                )
+                reason = literal(item["reason"])
+                if item.get("path"):
+                    reason = f"{literal(item['path'])}  {reason}"
+                skipped.add_row(item["check"].replace("_", " "), reason)
+            console.print(skipped)
     else:
         print(f"{report.status}: examined {len(report.packages)} package(s)")
         if report.selected_packages:

@@ -1974,6 +1974,9 @@ def test_terminal_qa_shows_coverage_exceptions_and_literal_findings(monkeypatch,
     text = capsys.readouterr().out
     assert "\x1b[" in text and "FAIL" in text and "[bold]missing[/bold] :rocket:" in text
     assert "a/c  not-run" in text and "a/b  checked" in text
+    assert "Errors 1" in text and "Advisories 0" not in text
+    assert "Selected packages" in text and "Coverage" in text
+    assert "Skipped" in text and "Reason" in text and "DIST bytes are not fetched" in text
     qa_ebuild.print_report(report, json_output=True)
     assert json.loads(capsys.readouterr().out) == report.to_dict()
 

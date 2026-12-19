@@ -273,6 +273,10 @@ check, path, message and severity. Coverage names the limited checks actually
 performed, and always marks `remote_dist` and `bash_metadata` as unchecked.
 Human-readable output also states the unchecked remote and expanded metadata
 coverage and displays the selected count and each package's coverage.
+In a color terminal, the status panel separates errors from advisories.
+The coverage table shows shared results with package exceptions underneath.
+The skipped checks table explains what remains unverified, even after a pass.
+Redirect stdout or set `NO_COLOR=1` for the plain report.
 
 `selected_packages` lists every selected atom in scan order. `packages` and
 `examined_count` include only packages whose local scan reached its end, even
