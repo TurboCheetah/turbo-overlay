@@ -326,11 +326,17 @@ def test_invalid_configuration_fails_without_partial_json(tmp_path, capsys, rela
     assert relative_path in output.err
 
 
-@pytest.mark.parametrize("relative", ["absent", "profiles/repo_name"])
-def test_invalid_explicit_start_is_not_rescued_by_parent_overlay(tmp_path, capsys, relative):
-    root = make_overlay(tmp_path)
+@pytest.mark.parametrize(
+    "relative", ["", "absent", "profiles/repo_name", "absent/..", "profiles/repo_name/.."]
+)
+def test_invalid_explicit_start_is_not_rescued_by_parent_overlay(
+    tmp_path, capsys, relative, monkeypatch
+):
+    from overlay_tools.cli.overlay_info import main
 
-    code, output = invoke(root / relative, capsys, "--json")
+    monkeypatch.chdir(make_overlay(tmp_path))
+    code = main(["--overlay-path", relative, "--json"])
+    output = capsys.readouterr()
 
     assert code == 2
     assert output.out == ""

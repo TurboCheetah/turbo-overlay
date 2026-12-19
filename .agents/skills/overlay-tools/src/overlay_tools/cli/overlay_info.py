@@ -51,7 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        context = generate_context(Path(args.overlay_path).resolve(), full=args.full)
+        if not args.overlay_path:
+            raise ValueError("Not a valid Gentoo overlay directory: empty --overlay-path")
+        context = generate_context(Path(args.overlay_path), full=args.full)
         output = (
             json.dumps(context, indent=2, ensure_ascii=True) if args.json else render_text(context)
         ) + "\n"

@@ -35,6 +35,10 @@ def load_update_exclusions(overlay_root: Path) -> dict[str, str]:
     except (OSError, UnicodeError) as exc:
         raise UpdatePolicyError(f"Invalid update policy {path}: {exc}") from exc
 
+    return parse_update_exclusions(content, path)
+
+
+def parse_update_exclusions(content: str, path: Path) -> dict[str, str]:
     try:
         exclusions = json.loads(content, object_pairs_hook=_unique_object)
     except ValueError as exc:

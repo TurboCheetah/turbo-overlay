@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
@@ -15,7 +14,7 @@ from typing import Any
 from overlay_tools.core.ebuilds import parse_ebuild_filename
 from overlay_tools.core.errors import EbuildParseError
 from overlay_tools.core.overlay import SKIP_DIRS, PackageRef
-from overlay_tools.core.update_policy import EXACT_ATOM_RE, VERSION_SUFFIX_RE, UpdatePolicyError
+from overlay_tools.core.update_policy import UpdatePolicyError, parse_update_exclusions
 
 TOOLS_PATH = ".agents/skills/overlay-tools"
 SUMMARY_ITEMS = 10
@@ -101,33 +100,11 @@ def read_optional(path: Path, *, root: Path) -> str | None:
 def context_exclusions(path: Path, *, root: Path) -> dict[str, str]:
     """Use maintenance policy rules, but read through the nonblocking file reader."""
 
-    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for atom, reason in pairs:
-            if atom in result:
-                raise ValueError(f"duplicate atom {atom!r}")
-            result[atom] = reason
-        return result
-
     try:
         content = read_optional(path, root=root)
-        if content is None:
-            return {}
-        exclusions = json.loads(content, object_pairs_hook=unique_object)
-        if not isinstance(exclusions, dict):
-            raise UpdatePolicyError(
-                f"Invalid update policy {path}: expected an atom-to-reason object"
-            )
-        validated: dict[str, str] = {}
-        for atom, reason in exclusions.items():
-            if not EXACT_ATOM_RE.fullmatch(atom) or VERSION_SUFFIX_RE.search(atom.split("/")[-1]):
-                raise ValueError(f"{atom!r} must be an exact category/package atom")
-            if not isinstance(reason, str) or not reason.strip():
-                raise ValueError(f"reason for {atom!r} must be a non-empty string")
-            validated[atom] = reason
-        return validated
     except ValueError as exc:
         raise UpdatePolicyError(f"Invalid update policy {path}: {exc}") from exc
+    return {} if content is None else parse_update_exclusions(content, path)
 
 
 def read_masks(root: Path) -> dict[str, str | None]:
@@ -428,7 +405,7 @@ def verification_commands(root: Path) -> list[dict[str, Any]]:
 def generate_context(start: Path, *, full: bool = False) -> dict[str, Any]:
     if not start.is_dir():
         raise ValueError(f"Not a valid Gentoo overlay directory: {start}")
-    root = context_root(start)
+    root = context_root(start.resolve(strict=True))
     if root is None:
         raise ValueError(f"Not a valid Gentoo overlay: {start}; expected profiles/repo_name")
     for directory in ("profiles", "metadata", "eclass"):
