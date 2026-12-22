@@ -134,7 +134,7 @@ def fixture(
                 "workflowName": "runtime",
                 "name": "Runtime check",
                 "status": "QUEUED" if runtime == "PENDING" else "COMPLETED",
-                "conclusion": runtime,
+                "conclusion": None if runtime == "PENDING" else runtime,
             }
         )
     details = {

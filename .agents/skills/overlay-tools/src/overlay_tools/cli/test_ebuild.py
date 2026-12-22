@@ -125,6 +125,11 @@ def main(argv: list[str] | None = None) -> int:
                     "/usr/local/bin/staged-assertions.py",
                 )
             )
+        if args.runtime:
+            if checks:
+                raise ValueError("--runtime cannot be combined with staged checks")
+            results = bind_mount(args.runtime.resolve(), "/runtime-results")
+            mounts = [mounts[0], results.removesuffix(",readonly")]
     except (ValueError, TypeError) as exc:
         parser.error(str(exc))
 
@@ -166,8 +171,6 @@ def main(argv: list[str] | None = None) -> int:
         *runner_args,
     ]
     if args.runtime:
-        if checks:
-            parser.error("--runtime cannot be combined with staged checks")
         args.runtime.mkdir(parents=True, exist_ok=True)
         cmd = [
             "docker",
@@ -175,10 +178,7 @@ def main(argv: list[str] | None = None) -> int:
             "--rm",
             "--init",
             *DOCKER_PLATFORM,
-            "--mount",
-            mounts[0],
-            "--volume",
-            f"{args.runtime.resolve()}:/runtime-results",
+            *(arg for mount in mounts for arg in ("--mount", mount)),
             "--workdir",
             CONTAINER_SOURCE,
             "--entrypoint",

@@ -274,7 +274,8 @@ jobs:
       - name: Summary
         env:
           HAS_UPDATES: ${{ needs.check-updates.outputs.has_updates }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          # create-prs only runs from master.
+          DRY_RUN: ${{ inputs.dry_run || github.ref != 'refs/heads/master' }}
           UPDATES_JSON: ${{ needs.check-updates.outputs.updates_json }}
           RESULTS_JSON: ${{ needs.check-updates.outputs.results_json }}
         run: |

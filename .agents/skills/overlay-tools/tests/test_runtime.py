@@ -46,7 +46,7 @@ def test_runtime_selection(tmp_path, monkeypatch):
         Path("cat/pkg/pkg-1.ebuild"),
         Path("cat/pkg/pkg-2.ebuild"),
     ]
-    monkeypatch.setattr(runtime, "git_output", lambda *_: b"cat/pkg/files/fix\0")
+    monkeypatch.setattr(runtime, "git_output", lambda *_: b"cat/pkg/files/fix-\xff\0")
     assert runtime.targets(tmp_path, "base") == [Path("cat/pkg/pkg-3.ebuild")]
 
 
