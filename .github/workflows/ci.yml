@@ -30,7 +30,7 @@ permissions:
 jobs:
   overlay-tools:
     name: overlay-tools (ruff, ty, pytest)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || github.event_name == 'pull_request' && vars.RUNNER_LABEL || vars.RUNNER_LABEL && format('{0}-main', vars.RUNNER_LABEL) || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Check out repository
