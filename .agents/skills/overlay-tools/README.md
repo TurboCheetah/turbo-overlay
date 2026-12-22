@@ -131,6 +131,8 @@ selection and the limits of the concurrency policy.
 
 ### Test an exact ebuild in Docker
 
+For install, dependency auditing and launch checks, see [Runtime check](docs/runtime.md).
+
 ```bash
 # Builds a reusable local image from Gentoo stage3 with a Gentoo repo snapshot.
 .agents/skills/overlay-tools/bin/test-ebuild --build \

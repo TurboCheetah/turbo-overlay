@@ -75,6 +75,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--overlay-path", type=Path, help="overlay checkout to mount (default: this repo)"
     )
+    parser.add_argument(
+        "--runtime", type=Path, metavar="RESULTS", help="install and launch, saving artifacts here"
+    )
     parser.add_argument("--build", action="store_true", help="build/refresh the Docker image")
     parser.add_argument(
         "--expect",
@@ -122,6 +125,11 @@ def main(argv: list[str] | None = None) -> int:
                     "/usr/local/bin/staged-assertions.py",
                 )
             )
+        if args.runtime:
+            if checks:
+                raise ValueError("--runtime cannot be combined with staged checks")
+            results = bind_mount(args.runtime.resolve(), "/runtime-results")
+            mounts = [mounts[0], results.removesuffix(",readonly")]
     except (ValueError, TypeError) as exc:
         parser.error(str(exc))
 
@@ -162,6 +170,23 @@ def main(argv: list[str] | None = None) -> int:
         args.ebuild,
         *runner_args,
     ]
+    if args.runtime:
+        args.runtime.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "--init",
+            *DOCKER_PLATFORM,
+            *(arg for mount in mounts for arg in ("--mount", mount)),
+            "--workdir",
+            CONTAINER_SOURCE,
+            "--entrypoint",
+            "bash",
+            DOCKER_TAG,
+            ".agents/skills/overlay-tools/docker/run-runtime",
+            args.ebuild,
+        ]
     console = terminal_console()
     if console:
         console.print("Testing", args.ebuild, style="accent")

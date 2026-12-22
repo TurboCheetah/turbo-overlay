@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$0")/run-ebuild"
+path=$1
+valid_ebuild_path "$path" && image_dir_for "$path" >/dev/null || exit 2
+repo=/var/db/repos/turbo-overlay
+copy_overlay "$PWD" "$repo"
+write_repos_conf turbo-overlay "$repo"
+export FEATURES="-ipc-sandbox -network-sandbox -pid-sandbox -binpkg-ignore-signature binpkg-request-signature"
+out="/runtime-results/${path%.ebuild}"
+mkdir -p "$out"
+cd "$repo"
+mkdir -p /etc/portage/package.use
+# The binhost's non-systemd builds enable keyring. Without it webkit-gtk compiles from source.
+echo 'net-libs/webkit-gtk keyring' >/etc/portage/package.use/binhost
+if ! command -v Xvfb >/dev/null; then
+    printf '%s\n' 'x11-base/xorg-server xvfb' 'media-libs/mesa vulkan video_cards_lavapipe' >/etc/portage/package.use/runtime
+    emerge --oneshot --getbinpkg --quiet-build 'x11-base/xorg-server[xvfb]' x11-misc/xdotool sys-apps/dbus 'media-libs/mesa[vulkan,video_cards_lavapipe]' media-fonts/liberation-fonts
+fi
+python3 -u .agents/skills/overlay-tools/docker/runtime.py "$path" "$out" 2>&1 | tee "$out/runtime.log"
