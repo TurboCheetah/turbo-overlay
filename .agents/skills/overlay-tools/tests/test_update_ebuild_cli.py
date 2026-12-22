@@ -13,6 +13,7 @@ from overlay_tools.cli.update_ebuild import (
     collect_paths_to_stage,
     commit_changes,
     commit_message_for_applied_changes,
+    create_or_update_pr,
     discard_partial_pr_changes,
     main,
     prepare_pr_branch,
@@ -210,6 +211,38 @@ def make_context(tmp_path: Path) -> UpdateContext:
         feature_branch="update/dev-util-t3code-bin",
         original_branch="master",
     )
+
+
+@pytest.mark.parametrize("label_fails", [False, True])
+def test_new_pr_is_labeled_and_label_failure_is_not_fatal(
+    monkeypatch, tmp_path: Path, capsys, label_fails
+):
+    labeled: list[tuple[int, str]] = []
+
+    def add_label(repo_root: Path, *, number: int, label: str) -> None:
+        labeled.append((number, label))
+        if label_fails:
+            raise CalledProcessError(1, ["gh", "api"])
+
+    gh = "overlay_tools.core.gh_utils"
+    monkeypatch.setattr(f"{gh}.gh_require_available", lambda: None)
+    monkeypatch.setattr(
+        f"{gh}.gh_create_pr", lambda *args, **kwargs: PullRequestRef(42, "https://pr", "OPEN")
+    )
+    monkeypatch.setattr(f"{gh}.gh_add_pr_label", add_label)
+    monkeypatch.setattr("overlay_tools.cli.update_ebuild.git_push", lambda *args, **kwargs: None)
+
+    result = create_or_update_pr(
+        Logger(verbose=True, quiet=False),
+        argparse.Namespace(my_pv=None, upstream_url=None, draft=False),
+        build_update_plan(make_context(tmp_path), "1.2.4", keep_old=False),
+        feature_branch="update/test",
+        existing_pr_ref=None,
+    )
+
+    assert result == 0
+    assert labeled == [(42, "Meta: Package Update")]
+    assert ("Could not add label" in capsys.readouterr().err) is label_fails
 
 
 def make_pr_repo(tmp_path: Path) -> tuple[Path, Path]:
@@ -891,6 +924,11 @@ class TestPrGuardrails:
             "overlay_tools.core.gh_utils.gh_edit_pr",
             lambda repo_root, **kwargs: edits.append(kwargs),
         )
+        labels: list[dict[str, Any]] = []
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_add_pr_label",
+            lambda repo_root, **kwargs: labels.append(kwargs),
+        )
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", manifest)
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_egencache_update", egencache)
 
@@ -928,6 +966,7 @@ class TestPrGuardrails:
         ]
         assert len(edits) == 1
         assert edits[0]["number"] == 155
+        assert labels == [{"number": 155, "label": "Meta: Package Update"}]
         assert edits[0]["title"] == f"{atom}: add 3.6.0, drop 3.3.0"
         assert "**Previous**: `3.5.2`" in edits[0]["body"]
         updated_sha = git("rev-parse", head)

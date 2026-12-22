@@ -49,6 +49,8 @@ from overlay_tools.core.subprocess_utils import run, run_ebuild_manifest, run_eg
 from overlay_tools.core.update_policy import load_update_exclusions
 from overlay_tools.core.versions import compare_versions, normalize_gentoo_version
 
+PACKAGE_UPDATE_LABEL = "Meta: Package Update"
+
 
 @dataclass(frozen=True)
 class UpdateContext:
@@ -622,6 +624,16 @@ def commit_changes(
     log.success(f"Committed: {commit_msg}")
 
 
+def label_pr(log: Logger, repo_root: Path, number: int) -> None:
+    """Label the PR; the PR already exists, so a failure only warns."""
+    from overlay_tools.core.gh_utils import gh_add_pr_label
+
+    try:
+        gh_add_pr_label(repo_root, number=number, label=PACKAGE_UPDATE_LABEL)
+    except (CalledProcessError, ExternalToolMissingError, OSError) as exc:
+        log.warning(f"Could not add label '{PACKAGE_UPDATE_LABEL}': {exc}")
+
+
 def create_or_update_pr(
     log: Logger,
     args: argparse.Namespace,
@@ -660,6 +672,7 @@ def create_or_update_pr(
 
     if existing_pr_ref:
         log.step("pr", f"update #{existing_pr_ref.number}")
+        label_pr(log, plan.context.repo_root, existing_pr_ref.number)
         try:
             gh_edit_pr(
                 plan.context.repo_root,
@@ -685,6 +698,7 @@ def create_or_update_pr(
             draft=args.draft,
         )
         log.success(f"PR created: {pr.url}")
+        label_pr(log, plan.context.repo_root, pr.number)
         return 0
     except (CalledProcessError, ExternalToolMissingError, OSError) as exc:
         log.error(f"PR creation failed: {exc}")

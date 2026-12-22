@@ -197,6 +197,18 @@ def gh_edit_pr(
         run(api_cmd, cwd=repo_root, check=True)
 
 
+def gh_add_pr_label(repo_root: Path, *, number: int, label: str) -> None:
+    """Add a label to a PR, keeping its existing labels."""
+    gh_require_available()
+    # REST, not `gh pr edit`: GitHub creates a missing label here instead of failing.
+    run(
+        ["gh", "api", f"repos/:owner/:repo/issues/{number}/labels", "-f", f"labels[]={label}"],
+        cwd=repo_root,
+        check=True,
+        capture=True,
+    )
+
+
 def gh_create_pr(
     repo_root: Path,
     *,

@@ -6,6 +6,7 @@ import pytest
 
 from overlay_tools.core.errors import ExternalToolMissingError
 from overlay_tools.core.gh_utils import (
+    gh_add_pr_label,
     gh_create_pr,
     gh_edit_pr,
     gh_find_open_update_pr_for_package,
@@ -424,6 +425,22 @@ class TestGhEditPr:
                 "-f",
                 "body=New Body",
             ]
+
+
+def test_add_pr_label_appends_via_rest(tmp_path):
+    with (
+        patch("shutil.which", return_value="/usr/bin/gh"),
+        patch("overlay_tools.core.gh_utils.run") as mock_run,
+    ):
+        gh_add_pr_label(tmp_path, number=42, label="Meta: Package Update")
+
+    assert mock_run.call_args[0][0] == [
+        "gh",
+        "api",
+        "repos/:owner/:repo/issues/42/labels",
+        "-f",
+        "labels[]=Meta: Package Update",
+    ]
 
 
 class TestGhCreatePr:
