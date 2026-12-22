@@ -14,7 +14,7 @@ from overlay_tools.core.logging import terminal_console
 
 
 def render_text(context: dict[str, Any]) -> str:
-    if console := terminal_console():
+    if (console := terminal_console()) and not console.options.ascii_only:
         from overlay_tools.cli._context_report import print_context
 
         with console.capture() as output:
@@ -27,6 +27,12 @@ def render_text(context: dict[str, Any]) -> str:
         display = label if "/" in label else label.replace("_", " ")
         if not display.isprintable():
             display = json.dumps(display)
+        elif not display.isascii():
+            # Full reports can have non-ASCII mask filenames as field names.
+            try:
+                display.encode(sys.stdout.encoding or "utf-8")
+            except UnicodeEncodeError:
+                display = json.dumps(display)
         pad = "  " * indent
         prefix = pad + display
         if isinstance(value, dict) and {"items", "total", "truncated"} <= value.keys():
