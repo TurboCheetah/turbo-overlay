@@ -23,8 +23,11 @@ includes these. Both run `docker/run-runtime`, which registers a readable
 copy, refreshes the Gentoo tree, selects the desktop profile and builds the
 exact overlay target. Dependencies use signed Gentoo binaries when version
 and USE flags match, and compile otherwise. `>>> Emerging (` lines without
-`binary` in `runtime.log` show what compiled. If a large package appears there,
-match its USE flags to the binhost in `run-runtime`. Never run that script on the host.
+`binary` show what compiled. They are in `runtime.log`, except local Xvfb and
+Mesa setup, which prints only to the terminal. If a large package compiled,
+compare its USE flags with the `USE:` lines for the same version in the binhost
+index under `/var/cache/edb/binhost`, then set matching flags in the
+`package.use/binhost` line of `run-runtime`. Never run that script on the host.
 
 Read `runtime.log`, `launch.log` and the Xvfb framebuffer `screen.xwd` under
 the ebuild's relative path in the results directory. For example, use
