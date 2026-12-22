@@ -26,8 +26,12 @@ jobs:
           sudo bash -c 'source .agents/skills/overlay-tools/docker/run-ebuild; write_repos_conf turbo-overlay "$PWD"'
           pkgcheck scan --exit GentooCI --keywords=-RedundantVersion,-NonsolvableDepsInDev,-RequiredUseDefaults,-RequiredUseUnsatisfiableInDev .
 
+      # A docker:// action would be pulled even when skipped, and the local runner has no Docker.
       - name: Run pkgcheck on hosted runner
         if: github.event.pull_request.head.repo.fork
-        uses: pkgcore/pkgcheck-action@8491e92faa1010d5c6947c114d23215e5a74684e # v1
-        with:
-          args: --keywords=-RedundantVersion,-NonsolvableDepsInDev,-RequiredUseDefaults,-RequiredUseUnsatisfiableInDev
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint /usr/bin/bash ghcr.io/pkgcore/pkgcheck:latest -ec '
+            git config --global --add safe.directory "*"
+            pmaint sync --import-masters .
+            pkgcheck ci --exit GentooCI --keywords=-RedundantVersion,-NonsolvableDepsInDev,-RequiredUseDefaults,-RequiredUseUnsatisfiableInDev .
+          '
