@@ -255,7 +255,7 @@ def run_ebuild_main(tmp_path: Path, *args: str, **env: str) -> subprocess.Comple
     for name, body in (
         ("portageq", FAKE_PORTAGEQ),
         ("ebuild", FAKE_EBUILD),
-        ("emerge", '#!/bin/sh\nexit "${FAKE_EMERGE_RC:-0}"\n'),
+        ("emerge", '#!/bin/sh\necho "emerge $* FEATURES=$FEATURES"\nexit "${FAKE_EMERGE_RC:-0}"\n'),
     ):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
@@ -283,6 +283,8 @@ def test_run_ebuild_main_passes(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     image = tmp_path / "tmp/portage/dev-util/t3code-nightly-bin-1/image"
     assert f"PASS: Portage phases completed; install image at {image}" in result.stdout
+    emerge = next(line for line in result.stdout.splitlines() if line.startswith("emerge "))
+    assert "--getbinpkg" in emerge and " binpkg-request-signature" in emerge
     conf = tmp_path / "root/etc/portage"
     assert "[turbo-overlay]" in (conf / "repos.conf/ebuild-test.conf").read_text()
     atom = "=dev-util/t3code-nightly-bin-1::turbo-overlay"

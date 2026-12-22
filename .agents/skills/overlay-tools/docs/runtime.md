@@ -20,8 +20,11 @@ The checkout supplies the scripts and ebuilds that run as container root.
 Omit `--build` to reuse a current tester image. The stage3 may need to
 compile Xvfb and Mesa with lavapipe. The disposable Portage runner already
 includes these. Both run `docker/run-runtime`, which registers a readable
-copy, requests signed binary dependencies and rebuilds the exact overlay
-target. Never run that script on the host.
+copy, refreshes the Gentoo tree, selects the desktop profile and builds the
+exact overlay target. Dependencies use signed Gentoo binaries when version
+and USE flags match, and compile otherwise. `>>> Emerging (` lines without
+`binary` in `runtime.log` show what compiled. If a large package appears there,
+match its USE flags to the binhost in `run-runtime`. Never run that script on the host.
 
 Read `runtime.log`, `launch.log` and the Xvfb framebuffer `screen.xwd` under
 the ebuild's relative path in the results directory. For example, use

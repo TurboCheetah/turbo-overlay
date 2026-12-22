@@ -96,7 +96,7 @@ install_build_deps() {
     mkdir -p "${conf}/package.accept_keywords" "${conf}/package.license" || return
     echo "${atom} ~amd64" > "${conf}/package.accept_keywords/ebuild-test" || return
     echo "${atom} *" > "${conf}/package.license/ebuild-test" || return
-    emerge --oneshot --quiet-build --onlydeps --onlydeps-with-rdeps=n "${atom}"
+    emerge --oneshot --getbinpkg --quiet-build --onlydeps --onlydeps-with-rdeps=n "${atom}"
 }
 
 main() {
@@ -146,7 +146,7 @@ main() {
     image=$(image_dir_for "${path}")
     # Unprivileged Docker containers cannot create the namespaces those Portage
     # sandbox modes need. Keep Portage's filesystem sandbox enabled.
-    export FEATURES='-ipc-sandbox -network-sandbox -pid-sandbox'
+    export FEATURES='-ipc-sandbox -network-sandbox -pid-sandbox -binpkg-ignore-signature binpkg-request-signature'
 
     printf 'Testing %s in %s\n' "${path}" "${repo_path}"
     pf=${path##*/}
