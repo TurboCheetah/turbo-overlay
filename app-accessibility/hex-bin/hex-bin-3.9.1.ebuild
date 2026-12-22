@@ -17,7 +17,8 @@ LICENSE="MIT"
 SLOT="0"
 KEYWORDS="~amd64"
 REQUIRED_USE="elibc_glibc"
-RESTRICT="bindist mirror strip test"
+RESTRICT="bindist mirror strip"
+QA_PREBUILT="usr/bin/hex"
 
 # Linked: alsa-lib, vulkan-loader, libxkbcommon, openssl, libstdc++.
 # Loaded at runtime: the X11, xcb, Xcursor, Xi and Wayland client libraries.
@@ -37,18 +38,14 @@ RDEPEND="
 	x11-libs/libxkbcommon[X]
 "
 
-QA_PREBUILT="usr/bin/hex"
-
 src_install() {
 	dobin usr/bin/hex
 	insinto /usr/share/licenses/${PN}
 	doins usr/share/licenses/hex/LICENSE
 
 	domenu usr/share/applications/anomaly.hex.desktop
-	local size
-	for size in 16 24 32 48 64 128 256 512; do
-		doicon -s ${size} usr/share/icons/hicolor/${size}x${size}/apps/anomaly.hex.png
-	done
+	insinto /usr/share/icons/hicolor
+	doins -r usr/share/icons/hicolor/*
 
 	systemd_douserunit usr/lib/systemd/user/hex.service
 }
@@ -58,7 +55,7 @@ pkg_postinst() {
 
 	optfeature "pasting on Wayland" gui-apps/wl-clipboard
 	optfeature "GPU transcription" media-libs/mesa[vulkan]
-	optfeature "muting output while dictating" media-video/wireplumber media-sound/pulseaudio
+	optfeature "muting output while dictating" media-video/wireplumber media-sound/pulseaudio-daemon
 	optfeature "opening links from voice commands" x11-misc/xdg-utils
 
 	if [[ -z ${REPLACING_VERSIONS} ]]; then
