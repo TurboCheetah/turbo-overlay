@@ -154,7 +154,8 @@ and fail with exit 2 if it has not been built. The image intentionally tracks
 without a rebuild. Portage tests a world-readable copy of the checkout made
 inside the container (without `.git` or `.venv`), so a checkout created under a
 restrictive umask such as 077 works without changing its permissions. Build dependencies (`DEPEND`/`BDEPEND`, e.g. Go for
-`go-module` ebuilds) are emerged from the Gentoo tree first. Portage fetches the distfile, validates the
+`go-module` ebuilds) are installed first, using
+signed Gentoo binary packages when they match and compiling otherwise. Portage fetches the distfile, validates the
 Manifest, and runs `unpack`, `prepare`, `configure`, `compile`, and `install` into
 a disposable container image directory. Repeat `--expect RELATIVE/PATH` to
 assert paths exist in that staging image; a final symlink counts as present
