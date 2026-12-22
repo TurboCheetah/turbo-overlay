@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "packages": {
+    "app-accessibility/hex-bin": {
+      "command": ["hex"], "env": {}, "timeout": 45, "window": "Hex"
+    },
+    "net-im/goofcord": {
+      "command": ["goofcord", "--no-sandbox", "--password-store=basic"], "env": {}, "timeout": 45, "window": "GoofCord|Discord",
+      "reason": "Disposable containers deny Chromium namespace creation."
+    },
+    "media-video/hayase-bin": {
+      "command": ["hayase", "--no-sandbox", "--password-store=basic"], "env": {}, "timeout": 45, "window": "Hayase",
+      "reason": "Disposable containers deny Chromium namespace creation."
+    },
+    "media-video/lossless-cut": {
+      "command": ["losslesscut-bin", "--no-sandbox", "--password-store=basic"], "env": {"APPIMAGE_EXTRACT_AND_RUN": "1"}, "timeout": 60, "window": "LosslessCut",
+      "reason": "Extract and run without FUSE. Disposable containers deny Chromium namespace creation."
+    },
+    "dev-util/yaak-bin": {
+      "command": ["yaak"], "env": {"WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS": "1"}, "timeout": 60, "window": "Yaak",
+      "reason": "WebKit bubblewrap cannot create namespaces in this disposable container."
+    },
+    "net-misc/ipinfo": {
+      "command": ["ipinfo", "--help"], "env": {}, "timeout": 10, "output": "(?i)ipinfo"
+    },
+    "acct-group/rex": {"install_only": "Service group without an executable."},
+    "acct-user/rex": {"install_only": "Service account without an executable."},
+    "sys-apps/rex-bin": {"install_only": "Service requires operator configuration."},
+    "dev-util/t3code-openrc": {"install_only": "OpenRC adapter for a separately managed runtime."},
+    "dev-util/t3code-bin": {"exempt": "Deprecated desktop package retained for migration."},
+    "dev-util/t3code-nightly-bin": {"exempt": "Deprecated desktop package retained for migration."}
+  }
+}

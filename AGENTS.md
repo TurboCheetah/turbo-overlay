@@ -87,6 +87,8 @@ Review the starter before generating its Manifest and cache.
 .agents/skills/overlay-tools/bin/update-ebuild --pr -v 3.68.0_pre -m "3.68.0" media-video/lossless-cut
 ```
 
+Add a [runtime recipe or explicit exemption](.agents/skills/overlay-tools/docs/runtime.md) for every new package.
+
 ### Phase-Test an Ebuild (Docker)
 
 ```bash
