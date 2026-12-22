@@ -1,5 +1,6 @@
 """Select changed ebuilds on the runner before entering the disposable Gentoo environment."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -13,11 +14,8 @@ def targets(root: Path, base: str) -> list[Path]:
     packages = select_changed(root, base, report)
     if report.findings or report.inconclusive:
         raise ValueError(report.findings)
-    paths = set(
-        git_output(root, ["diff", "--name-only", "-z", "--no-renames", base, "--"])
-        .decode()
-        .split("\0")
-    )
+    diff = git_output(root, ["diff", "--name-only", "-z", "--no-renames", base, "--"])
+    paths = set(os.fsdecode(diff).split("\0"))
     result = []
     for atom in packages:
         entries = [parse_ebuild_filename(p.relative_to(root)) for p in package_ebuilds(root / atom)]

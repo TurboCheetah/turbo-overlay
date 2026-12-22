@@ -25,7 +25,8 @@ target. Never run that script on the host.
 
 Read `runtime.log`, `launch.log` and the Xvfb framebuffer `screen.xwd` under
 the ebuild's relative path in the results directory. For example, use
-`ffmpeg -i screen.xwd screen.png`. CI keeps artifacts for five days.
+`ffmpeg -i screen.xwd screen.png`. `install_only` and `exempt` packages only
+write `runtime.log`. CI keeps artifacts for five days, except for forks.
 The audit resolves ELF NEEDED entries against embedded search paths and the
 loader cache. It checks installed owners against the target and system
 packages and their installed runtime dependencies. New library strings
@@ -58,6 +59,14 @@ sandbox exception in `reason`. For services and accounts use
 `{"exempt": "why installation is inappropriate"}` for retired packages.
 
 ## Runner routing
+
+The `portage` image is itself the disposable environment: rootless Podman
+starts a container for one job, then deletes it, so root in a job is not host
+root. The image supplies uv, gh, jq, Xvfb, xdotool, dbus and lavapipe. The
+`runs-on` conditions are routing, not access control, because a fork can edit
+them. The host enforces access before any step runs: it looks up the assigned
+run through the GitHub API and refuses forks and unverifiable jobs. The
+`-main` runners accept only master.
 
 Set the repository variable `RUNNER_LABEL` to `gentoo` to use the Ubuntu
 images with the `gentoo` and `gentoo-main` labels. Delete it to restore
