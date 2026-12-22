@@ -109,6 +109,13 @@ def inspect(number, expected_head, *, agent_reviewed=False):
     checks = details.get("statusCheckRollup") or []
     if not checks or not any(c.get("workflowName") in {"ci", "pkgcheck"} for c in checks):
         reasons.append("no completed repository CI or pkgcheck workflow")
+    if not any(
+        c.get("__typename") == "CheckRun"
+        and c.get("workflowName") == "runtime"
+        and c.get("name") == "Runtime check"
+        for c in checks
+    ):
+        reasons.append("missing Runtime check")
     for c in checks:
         name = c.get("name") or c.get("context") or "unknown"
         if c.get("__typename") == "StatusContext":

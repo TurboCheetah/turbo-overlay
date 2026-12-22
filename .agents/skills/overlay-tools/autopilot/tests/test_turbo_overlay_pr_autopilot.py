@@ -73,6 +73,7 @@ def fixture(
     trailing_reviews=(),
     include_bot_reviews=True,
     extra_checks=(),
+    runtime="SUCCESS",
     extra_runs=(),
 ):
     calls = {"pulls": 0}
@@ -126,6 +127,16 @@ def fixture(
         {"__typename": "StatusContext", "context": "Cubic", "state": "SUCCESS"},
         *extra_checks,
     ]
+    if runtime:
+        checks.append(
+            {
+                "__typename": "CheckRun",
+                "workflowName": "runtime",
+                "name": "Runtime check",
+                "status": "QUEUED" if runtime == "PENDING" else "COMPLETED",
+                "conclusion": runtime,
+            }
+        )
     details = {
         "reviewDecision": review_decision,
         "statusCheckRollup": (
@@ -292,6 +303,11 @@ class MergeGateTests(unittest.TestCase):
                     with patch.object(gate, "gh", side_effect=fixture(extra_checks=[check])):
                         reasons, _ = gate.inspect(102, SHA, agent_reviewed=agent_reviewed)
                     self.assertIn("check not successful: external", reasons)
+
+    def test_runtime_must_exist_and_pass(self):
+        for result in (None, "PENDING", "SKIPPED", "FAILURE"):
+            with self.subTest(result=result):
+                self.assertTrue(any("Runtime check" in r for r in self.check(runtime=result)))
 
     def test_agent_review_stale_head_blocks(self):
         with patch.object(gate, "gh", side_effect=fixture()):

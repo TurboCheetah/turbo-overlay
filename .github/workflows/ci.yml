@@ -5,6 +5,8 @@ on:
     branches: [master]
     paths:
       - metadata/test-assertions.json
+      - metadata/runtime.json
+      - .github/workflows/runtime.yml
       - dev-util/t3code-openrc/**
       - .agents/skills/overlay-tools/**
       - .github/workflows/ci.yml
@@ -14,6 +16,8 @@ on:
     branches: [master]
     paths:
       - metadata/test-assertions.json
+      - metadata/runtime.json
+      - .github/workflows/runtime.yml
       - dev-util/t3code-openrc/**
       - .agents/skills/overlay-tools/**
       - .github/workflows/ci.yml
