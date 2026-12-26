@@ -32,9 +32,9 @@ from overlay_tools.core.git_utils import (
     git_default_branch,
     git_fetch_branch,
     git_has_changes,
-    git_has_staged_changes,
     git_push,
     git_root,
+    git_staged_paths,
     is_git_repo,
 )
 from overlay_tools.core.logging import Logger, set_logger
@@ -437,37 +437,42 @@ def prepare_pr_branch(
         if not git_fetch_branch(repo_root, source):
             raise RuntimeError(f"Failed to fetch origin/{source} for {feature_branch}")
         head = run(["git", "rev-parse", "FETCH_HEAD"], cwd=repo_root).stdout.strip()
+        local_tip = remote_tip = None
         if local_exists and not _can_fast_forward(repo_root, local_ref, head):
-            # Squash merges leave the published tip outside the base's ancestry.
-            package_branch = generate_branch_name(plan.context.category, plan.context.name)
-            tip = run(["git", "rev-parse", local_ref], cwd=repo_root).stdout.strip()
-            if (
-                existing_pr_ref
-                or feature_branch != package_branch
-                or gh_last_merged_head(repo_root, head=feature_branch, base=base_branch) != tip
-            ):
-                raise RuntimeError(
-                    f"{feature_branch} has unpublished local commits or diverges from "
-                    f"origin/{source}. Reconcile them before retrying the PR update."
-                )
-            fresh = f"{feature_branch}-{plan.normalized_version}"
-            fresh_ref = f"refs/heads/{fresh}"
-            if git_branch_exists(fresh, repo_root, remote=True) or (
-                git_branch_exists(fresh_ref, repo_root)
-                and not _can_fast_forward(repo_root, fresh_ref, head)
-            ):
-                raise RuntimeError(f"{fresh} already exists. Choose another --branch.")
-            log.step("pr", f"preserve merged {feature_branch} and use {fresh}")
-            return fresh, None, head
+            local_tip = run(["git", "rev-parse", local_ref], cwd=repo_root).stdout.strip()
         if not existing_pr_ref and remote_exists:
             if not git_fetch_branch(repo_root, feature_branch):
                 raise RuntimeError(f"Failed to fetch origin/{feature_branch}")
             if not _can_fast_forward(repo_root, "FETCH_HEAD", head):
-                raise RuntimeError(
-                    f"origin/{feature_branch} has commits outside origin/{base_branch}. "
-                    "Reconcile them or choose another --branch."
-                )
-        return feature_branch, existing_pr_ref, head
+                remote_tip = run(["git", "rev-parse", "FETCH_HEAD"], cwd=repo_root).stdout.strip()
+        if not local_tip and not remote_tip:
+            return feature_branch, existing_pr_ref, head
+
+        # After a squash merge, every divergent tip must match the published commit.
+        published = None
+        if not existing_pr_ref and feature_branch == generate_branch_name(
+            plan.context.category, plan.context.name
+        ):
+            published = gh_last_merged_head(repo_root, head=feature_branch, base=base_branch)
+        if local_tip and local_tip != published:
+            raise RuntimeError(
+                f"{feature_branch} has unpublished local commits or diverges from "
+                f"origin/{source}. Reconcile them before retrying the PR update."
+            )
+        if remote_tip and remote_tip != published:
+            raise RuntimeError(
+                f"origin/{feature_branch} has commits outside origin/{base_branch}. "
+                "Reconcile them or choose another --branch."
+            )
+        fresh = f"{feature_branch}-{plan.normalized_version}"
+        fresh_ref = f"refs/heads/{fresh}"
+        if git_branch_exists(fresh, repo_root, remote=True) or (
+            git_branch_exists(fresh_ref, repo_root)
+            and not _can_fast_forward(repo_root, fresh_ref, head)
+        ):
+            raise RuntimeError(f"{fresh} already exists. Choose another --branch.")
+        log.step("pr", f"preserve merged {feature_branch} and use {fresh}")
+        return fresh, None, head
 
     if dry_run:
         log.step("pr", f"create via {feature_branch} from {base_branch}")
@@ -637,12 +642,13 @@ def commit_changes(
     log: Logger, plan: UpdatePlan, paths_to_add: list[Path], message: str | None = None
 ) -> None:
     git_add(paths_to_add, plan.context.repo_root)
-    if not git_has_staged_changes(plan.context.repo_root, paths_to_add):
+    staged = git_staged_paths(plan.context.repo_root, paths_to_add)
+    if not staged:
         log.info("No changes to commit; branch already contains this update")
         return
 
     commit_msg = message or plan.commit_message
-    git_commit(commit_msg, plan.context.repo_root, paths_to_add)
+    git_commit(commit_msg, plan.context.repo_root, staged)
     log.success(f"Committed: {commit_msg}")
 
 

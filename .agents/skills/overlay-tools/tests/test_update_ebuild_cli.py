@@ -25,7 +25,7 @@ from overlay_tools.cli.update_ebuild import (
 from overlay_tools.core.ebuilds import EbuildName
 from overlay_tools.core.errors import ExternalToolMissingError
 from overlay_tools.core.gh_utils import PullRequestRef
-from overlay_tools.core.git_utils import git_has_staged_changes
+from overlay_tools.core.git_utils import git_staged_paths
 from overlay_tools.core.logging import Logger
 from overlay_tools.core.overlay import (
     metadata_cache_path,
@@ -297,8 +297,8 @@ class TestCommitFlowHelpers:
             lambda paths, repo_root: calls.append(("add", paths)),
         )
         monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_has_staged_changes",
-            lambda repo_root, paths: True,
+            "overlay_tools.cli.update_ebuild.git_staged_paths",
+            lambda repo_root, paths: paths,
         )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_commit",
@@ -329,8 +329,8 @@ class TestCommitFlowHelpers:
             "overlay_tools.cli.update_ebuild.git_add", lambda paths, repo_root: None
         )
         monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_has_staged_changes",
-            lambda repo_root, paths: False,
+            "overlay_tools.cli.update_ebuild.git_staged_paths",
+            lambda repo_root, paths: [],
         )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_commit",
@@ -890,7 +890,8 @@ def test_no_pr_preserves_unpublished_branch(monkeypatch, tmp_path: Path, capsys,
 
 
 @pytest.mark.parametrize("local", [False, True])
-def test_remote_divergence_stops_before_writing(monkeypatch, tmp_path: Path, capsys, local):
+@pytest.mark.parametrize("tag", [False, True])
+def test_remote_divergence_stops_before_writing(monkeypatch, tmp_path: Path, capsys, local, tag):
     checkout, pkg = make_pr_repo(tmp_path)
     branch = "update/cat-pkg"
 
@@ -904,6 +905,9 @@ def test_remote_divergence_stops_before_writing(monkeypatch, tmp_path: Path, cap
     git("remote", "add", "origin", str(remote))
     if local:
         git("branch", branch)
+    if tag:
+        git("tag", branch)
+        git("push", "origin", f"refs/tags/{branch}")
     git("checkout", "-b", "other")
     git("commit", "--allow-empty", "-m", "Remote-only work")
     git("push", "origin", f"HEAD:refs/heads/{branch}")
@@ -916,6 +920,7 @@ def test_remote_divergence_stops_before_writing(monkeypatch, tmp_path: Path, cap
         "overlay_tools.cli.update_ebuild.run_ebuild_manifest",
         lambda path: pytest.fail("wrote files"),
     )
+    monkeypatch.setattr("overlay_tools.core.gh_utils.gh_last_merged_head", lambda *a, **kw: None)
     for flags in (["--dry-run"], []):
         assert main(["--pr", "-v", "1.3.0", str(pkg), *flags]) == 1
         assert f"origin/{branch}" in capsys.readouterr().err
@@ -925,7 +930,9 @@ def test_remote_divergence_stops_before_writing(monkeypatch, tmp_path: Path, cap
     assert git("rev-parse", f"origin/{branch}") == git("rev-parse", "other")
 
 
-@pytest.mark.parametrize("obstacle", [None, "unpublished", "occupied", "remote", "retry"])
+@pytest.mark.parametrize(
+    "obstacle", [None, "unpublished", "occupied", "remote", "retry", "advanced", "retained"]
+)
 def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obstacle):
     checkout, pkg = make_pr_repo(tmp_path)
     branch = "update/cat-pkg"
@@ -949,6 +956,13 @@ def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obs
     git("commit", "-m", "Squash update (#1)")
     git("push", "origin", "master", f":{branch}")
     fresh = f"{branch}-1.4.0"
+    if obstacle == "advanced":
+        git("checkout", "-b", "other", published)
+        git("commit", "--allow-empty", "-m", "New remote work after merge")
+        git("push", "origin", f"HEAD:refs/heads/{branch}")
+        git("checkout", "master")
+    if obstacle == "retained":
+        git("push", "origin", branch)
     if obstacle == "occupied":
         git("branch", fresh, published)
     if obstacle == "remote":
@@ -989,6 +1003,13 @@ def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obs
     monkeypatch.setattr("overlay_tools.core.gh_utils.gh_add_pr_label", lambda *a, **kw: None)
 
     args = ["--pr", "-v", "1.4.0", str(pkg)]
+    if obstacle == "advanced":
+        assert main([*args, "--dry-run"]) == 1
+        assert main(args) == 1
+        assert git("rev-parse", branch) == original
+        assert git("rev-parse", f"origin/{branch}") == git("rev-parse", "other")
+        assert not git("branch", "--list", fresh)
+        return
     if obstacle is None:
         assert main([*args, "--dry-run"]) == 0
         assert fresh in capsys.readouterr().err
@@ -1023,7 +1044,10 @@ def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obs
         assert git("show", f"{new}:cat/pkg/pkg-1.4.0.ebuild") == "EAPI=8"
 
 
-def test_non_pr_commit_preserves_unrelated_staged_changes(monkeypatch, tmp_path: Path):
+@pytest.mark.parametrize("staged_old_version", [False, True])
+def test_non_pr_commit_preserves_unrelated_staged_changes(
+    monkeypatch, tmp_path: Path, staged_old_version
+):
     checkout, pkg = make_pr_repo(tmp_path)
     cache = checkout / "metadata" / "md5-cache" / "cat"
 
@@ -1041,6 +1065,10 @@ def test_non_pr_commit_preserves_unrelated_staged_changes(monkeypatch, tmp_path:
         "overlay_tools.cli.update_ebuild.run_egencache_update",
         lambda *args, **kwargs: (cache / "pkg-1.3.0").write_text("new metadata\n"),
     )
+    if staged_old_version:
+        old = pkg / "pkg-0.9.0.ebuild"
+        old.write_text("EAPI=8\n")
+        git("add", str(old))
     notes = checkout / "notes.txt"
     notes.write_text("staged\n")
     git("add", "notes.txt")
@@ -1055,7 +1083,7 @@ def test_non_pr_commit_preserves_unrelated_staged_changes(monkeypatch, tmp_path:
         "metadata/md5-cache/cat/pkg-1.3.0",
     ]
     assert git("diff", "--cached", "--name-only") == "notes.txt"
-    assert not git_has_staged_changes(checkout, [pkg / "Manifest"])
+    assert not git_staged_paths(checkout, [pkg / "Manifest"])
     assert git("show", ":notes.txt") == "staged"
     assert notes.read_text() == "unstaged\n"
 
@@ -1364,7 +1392,7 @@ class TestPrGuardrails:
             "overlay_tools.cli.update_ebuild.git_add", lambda paths, repo_root: None
         )
         monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_has_staged_changes", lambda repo_root, paths: True
+            "overlay_tools.cli.update_ebuild.git_staged_paths", lambda repo_root, paths: paths
         )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_commit", lambda message, repo_root, paths: None

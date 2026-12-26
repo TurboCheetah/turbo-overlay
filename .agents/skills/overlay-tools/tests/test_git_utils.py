@@ -11,9 +11,9 @@ from overlay_tools.core.git_utils import (
     git_default_branch,
     git_fetch_branch,
     git_has_changes,
-    git_has_staged_changes,
     git_push,
     git_root,
+    git_staged_paths,
     git_status,
     is_git_repo,
 )
@@ -60,7 +60,7 @@ class TestGitFetchBranch:
             result = git_fetch_branch(tmp_path, "feature/test")
             assert result is True
             cmd = mock_run.call_args[0][0]
-            assert cmd == ["git", "fetch", "origin", "feature/test"]
+            assert cmd == ["git", "fetch", "origin", "refs/heads/feature/test"]
 
     def test_fetch_fails(self, tmp_path):
         with patch("overlay_tools.core.git_utils.run") as mock_run:
@@ -73,7 +73,7 @@ class TestGitFetchBranch:
             mock_run.return_value = MagicMock(returncode=0)
             git_fetch_branch(tmp_path, "feature/test", remote="upstream")
             cmd = mock_run.call_args[0][0]
-            assert cmd == ["git", "fetch", "upstream", "feature/test"]
+            assert cmd == ["git", "fetch", "upstream", "refs/heads/feature/test"]
 
 
 class TestGitCheckoutBranch:
@@ -141,14 +141,14 @@ class TestGitPush:
             git_push(tmp_path, branch="feature/test")
             mock_run.assert_called_once()
             cmd = mock_run.call_args[0][0]
-            assert cmd == ["git", "push", "-u", "origin", "feature/test"]
+            assert cmd == ["git", "push", "-u", "origin", "refs/heads/feature/test"]
 
     def test_push_without_upstream(self, tmp_path):
         with patch("overlay_tools.core.git_utils.run") as mock_run:
             git_push(tmp_path, branch="feature/test", set_upstream=False)
             mock_run.assert_called_once()
             cmd = mock_run.call_args[0][0]
-            assert cmd == ["git", "push", "origin", "feature/test"]
+            assert cmd == ["git", "push", "origin", "refs/heads/feature/test"]
 
 
 class TestGitHasChanges:
@@ -166,13 +166,13 @@ class TestGitHasChanges:
 class TestGitHasStagedChanges:
     def test_has_staged_changes(self, tmp_path):
         with patch("overlay_tools.core.git_utils.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=1)
-            assert git_has_staged_changes(tmp_path, [Path("Manifest")]) is True
+            mock_run.return_value = MagicMock(stdout="Manifest\0")
+            assert git_staged_paths(tmp_path, [Path("Manifest")]) == [Path("Manifest")]
 
     def test_no_staged_changes(self, tmp_path):
         with patch("overlay_tools.core.git_utils.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0)
-            assert git_has_staged_changes(tmp_path, [Path("Manifest")]) is False
+            mock_run.return_value = MagicMock(stdout="")
+            assert git_staged_paths(tmp_path, [Path("Manifest")]) == []
 
 
 class TestGitBranchExists:

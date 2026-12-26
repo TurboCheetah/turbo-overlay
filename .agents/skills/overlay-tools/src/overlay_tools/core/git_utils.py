@@ -69,7 +69,7 @@ def git_default_branch(repo_root: Path) -> str:
 def git_fetch_branch(repo_root: Path, branch: str, *, remote: str = "origin") -> bool:
     """Fetch a specific branch from remote. Returns True if successful."""
     result = run(
-        ["git", "fetch", remote, branch],
+        ["git", "fetch", remote, f"refs/heads/{branch}"],
         cwd=repo_root,
         check=False,
         capture=True,
@@ -178,7 +178,7 @@ def git_push(
         cmd.append("--force-with-lease")
     cmd.append(remote)
     if branch:
-        cmd.append(branch)
+        cmd.append(f"refs/heads/{branch}")
     run(cmd, cwd=repo_root, check=True)
 
 
@@ -198,17 +198,25 @@ def git_commit(message: str, repo_root: Path, paths: list[Path]) -> None:
     )
 
 
-def git_has_staged_changes(repo_root: Path, paths: list[Path]) -> bool:
+def git_staged_paths(repo_root: Path, paths: list[Path]) -> list[Path]:
     if not paths:
-        return False
+        return []
+    # Keep both sides of renames and omit staged additions that retention removed.
     result = run(
-        ["git", "--literal-pathspecs", "diff", "--cached", "--quiet", "--", *map(str, paths)],
+        [
+            "git",
+            "--literal-pathspecs",
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--",
+            *map(str, paths),
+        ],
         cwd=repo_root,
-        check=False,
     )
-    if result.returncode not in (0, 1):
-        result.check_returncode()
-    return result.returncode == 1
+    return [Path(name) for name in result.stdout.split("\0") if name]
 
 
 def git_status(repo_root: Path) -> str:
