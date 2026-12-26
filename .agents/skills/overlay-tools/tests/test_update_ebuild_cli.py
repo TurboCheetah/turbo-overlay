@@ -1,4 +1,5 @@
 import argparse
+import json
 from pathlib import Path
 from subprocess import CalledProcessError, CompletedProcess, run
 from typing import Any
@@ -928,7 +929,14 @@ def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obs
             and cmd[cmd.index("--head") + 1] == branch
             and cmd[cmd.index("--base") + 1] == "master"
         ):
-            return CompletedProcess(cmd, 0, stdout=published + "\n")
+            # A fork can use the same branch name and appear first in the results.
+            prs = [
+                {"isCrossRepository": True, "headRefOid": "f" * 40},
+                {"isCrossRepository": False, "headRefOid": published},
+                {"isCrossRepository": False, "headRefOid": "a" * 40},
+            ]
+            limit = int(cmd[cmd.index("--limit") + 1])
+            return CompletedProcess(cmd, 0, stdout=json.dumps(prs[:limit]))
         return CompletedProcess(cmd, 0, stdout="[]")
 
     monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
@@ -1159,7 +1167,9 @@ class TestPrGuardrails:
             "overlay_tools.core.gh_utils.gh_last_merged_head", lambda *a, **kw: None
         )
         git("checkout", branch)
-        assert update("3.4.1", "--dry-run") == 0
+        assert update("3.4.1", "--dry-run") == 1
+        assert "unpublished local commits" in capsys.readouterr().err
+        assert update("3.4.1", "--dry-run", "--branch", "preview") == 0
         preview = capsys.readouterr().err
         assert "hex-bin-3.4.0.ebuild → hex-bin-3.4.1.ebuild" in preview
         assert "hex-bin-3.2.0.ebuild" in preview

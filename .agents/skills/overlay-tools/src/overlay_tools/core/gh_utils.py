@@ -99,15 +99,16 @@ def gh_last_merged_head(repo_root: Path, *, head: str, base: str) -> str | None:
             "--base",
             base,
             "--limit",
-            "1",
+            "100",
             "--json",
             "headRefOid,isCrossRepository",
-            "--jq",
-            ".[] | select(.isCrossRepository == false) | .headRefOid",
         ],
         cwd=repo_root,
     )
-    return result.stdout.strip() or None
+    for pr in json.loads(result.stdout or "[]"):
+        if pr.get("isCrossRepository") is False:
+            return pr.get("headRefOid")
+    return None
 
 
 def gh_find_open_update_pr_for_package(

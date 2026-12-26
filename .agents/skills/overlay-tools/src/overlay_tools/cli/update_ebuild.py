@@ -443,9 +443,6 @@ def prepare_pr_branch(
                 or feature_branch != package_branch
                 or gh_last_merged_head(repo_root, head=feature_branch, base=base_branch) != tip
             ):
-                if dry_run and not existing_pr_ref:
-                    log.warning(f"Previewing {source} only because {feature_branch} has diverged")
-                    return feature_branch, None, head
                 raise RuntimeError(
                     f"{feature_branch} has unpublished local commits or diverges from "
                     f"origin/{source}. Reconcile them before retrying the PR update."
