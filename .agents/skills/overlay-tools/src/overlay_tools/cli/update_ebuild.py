@@ -34,7 +34,6 @@ from overlay_tools.core.git_utils import (
     git_has_changes,
     git_has_staged_changes,
     git_push,
-    git_reset_branch,
     git_root,
     is_git_repo,
 )
@@ -413,46 +412,34 @@ def prepare_pr_branch(
     except (CalledProcessError, OSError) as exc:
         raise RuntimeError(f"Could not check for existing PRs: {exc}") from exc
 
-    if existing_pr_ref:
-        if not git_fetch_branch(repo_root, feature_branch):
-            raise RuntimeError(f"Failed to fetch origin/{feature_branch} for the open PR")
-        pr_head = run(["git", "rev-parse", "FETCH_HEAD"], cwd=repo_root).stdout.strip()
-        local_ref = f"refs/heads/{feature_branch}"
-        if git_branch_exists(local_ref, repo_root):
+    local_ref = f"refs/heads/{feature_branch}"
+    local_exists = git_branch_exists(local_ref, repo_root)
+    base_branch = plan.context.base_branch
+    if existing_pr_ref or local_exists or git_branch_exists(feature_branch, repo_root, remote=True):
+        source = feature_branch if existing_pr_ref else base_branch
+        if not git_fetch_branch(repo_root, source):
+            raise RuntimeError(f"Failed to fetch origin/{source} for {feature_branch}")
+        head = run(["git", "rev-parse", "FETCH_HEAD"], cwd=repo_root).stdout.strip()
+        if local_exists and (existing_pr_ref or not dry_run):
             result = run(
-                ["git", "merge-base", "--is-ancestor", local_ref, pr_head],
+                ["git", "merge-base", "--is-ancestor", local_ref, head],
                 cwd=repo_root,
                 check=False,
             )
             if result.returncode == 1:
                 raise RuntimeError(
-                    f"{feature_branch} has unpublished local commits. "
-                    "Publish or reconcile them before retrying the PR update."
+                    f"{feature_branch} has unpublished local commits or diverges from "
+                    f"origin/{source}. Reconcile them before retrying the PR update."
                 )
             result.check_returncode()
-        return feature_branch, existing_pr_ref, pr_head
-
-    base_branch = plan.context.base_branch
-    branch_exists = git_branch_exists(feature_branch, repo_root) or git_branch_exists(
-        feature_branch, repo_root, remote=True
-    )
-    start_point = base_branch
-    if branch_exists:
-        start_point = f"origin/{base_branch}"
-        if not git_fetch_branch(repo_root, base_branch):
-            raise RuntimeError(f"Failed to fetch {start_point} before resetting {feature_branch}")
+        return feature_branch, existing_pr_ref, head
 
     if dry_run:
-        log.step("pr", f"create via {feature_branch} from {start_point}")
-        return feature_branch, None, start_point
+        log.step("pr", f"create via {feature_branch} from {base_branch}")
+        return feature_branch, None, base_branch
 
-    if branch_exists:
-        log.step("branch", f"reset stale {feature_branch} from {start_point}")
-        git_reset_branch(feature_branch, repo_root, start_point)
-    else:
-        log.step("branch", f"create {feature_branch} from {start_point}")
-        git_checkout_branch(feature_branch, repo_root, create=True, start_point=start_point)
-
+    log.step("branch", f"create {feature_branch} from {base_branch}")
+    git_checkout_branch(feature_branch, repo_root, create=True, start_point=base_branch)
     return feature_branch, None, None
 
 
@@ -615,12 +602,12 @@ def commit_changes(
     log: Logger, plan: UpdatePlan, paths_to_add: list[Path], message: str | None = None
 ) -> None:
     git_add(paths_to_add, plan.context.repo_root)
-    if not git_has_staged_changes(plan.context.repo_root):
+    if not git_has_staged_changes(plan.context.repo_root, paths_to_add):
         log.info("No changes to commit; branch already contains this update")
         return
 
     commit_msg = message or plan.commit_message
-    git_commit(commit_msg, plan.context.repo_root)
+    git_commit(commit_msg, plan.context.repo_root, paths_to_add)
     log.success(f"Committed: {commit_msg}")
 
 
@@ -842,7 +829,7 @@ def main(argv: list[str] | None = None) -> int:
         render_header(log, args, plan)
         if args.dry_run:
             return render_dry_run(log, args, plan, tree_paths=tree_paths)
-        if existing_pr_ref and plan_ref:
+        if plan_ref:
             local_exists = git_branch_exists(f"refs/heads/{feature_branch}", context.repo_root)
             git_checkout_branch(
                 feature_branch,

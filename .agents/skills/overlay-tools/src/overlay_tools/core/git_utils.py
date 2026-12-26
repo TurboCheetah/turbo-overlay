@@ -139,11 +139,6 @@ def git_checkout_branch(
     run(cmd, cwd=repo_root, check=True)
 
 
-def git_reset_branch(branch: str, repo_root: Path, start_point: str) -> None:
-    """Create or reset a local branch to start_point and check it out."""
-    run(["git", "checkout", "-B", branch, start_point], cwd=repo_root, check=True)
-
-
 def git_branch_exists(branch: str, repo_root: Path, *, remote: bool = False) -> bool:
     if remote:
         result = run(
@@ -185,15 +180,27 @@ def git_push(
 def git_add(paths: list[Path], repo_root: Path) -> None:
     if not paths:
         return
-    run(["git", "add", "--"] + [str(p) for p in paths], cwd=repo_root, check=True)
+    run(["git", "--literal-pathspecs", "add", "--", *map(str, paths)], cwd=repo_root, check=True)
 
 
-def git_commit(message: str, repo_root: Path) -> None:
-    run(["git", "commit", "-m", message], cwd=repo_root, check=True)
+def git_commit(message: str, repo_root: Path, paths: list[Path]) -> None:
+    if not paths:
+        raise ValueError("No paths to commit")
+    run(
+        ["git", "--literal-pathspecs", "commit", "--only", "-m", message, "--", *map(str, paths)],
+        cwd=repo_root,
+        check=True,
+    )
 
 
-def git_has_staged_changes(repo_root: Path) -> bool:
-    result = run(["git", "diff", "--cached", "--quiet"], cwd=repo_root, check=False)
+def git_has_staged_changes(repo_root: Path, paths: list[Path]) -> bool:
+    if not paths:
+        return False
+    result = run(
+        ["git", "--literal-pathspecs", "diff", "--cached", "--quiet", "--", *map(str, paths)],
+        cwd=repo_root,
+        check=False,
+    )
     if result.returncode not in (0, 1):
         result.check_returncode()
     return result.returncode == 1

@@ -22,7 +22,9 @@ from overlay_tools.cli.update_ebuild import (
     update_manifest_and_cache,
 )
 from overlay_tools.core.ebuilds import EbuildName
+from overlay_tools.core.errors import ExternalToolMissingError
 from overlay_tools.core.gh_utils import PullRequestRef
+from overlay_tools.core.git_utils import git_has_staged_changes
 from overlay_tools.core.logging import Logger
 from overlay_tools.core.overlay import (
     metadata_cache_path,
@@ -295,11 +297,11 @@ class TestCommitFlowHelpers:
         )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_has_staged_changes",
-            lambda repo_root: True,
+            lambda repo_root, paths: True,
         )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_commit",
-            lambda message, repo_root: calls.append(("commit", message)),
+            lambda message, repo_root, paths: calls.append(("commit", message)),
         )
 
         commit_changes(Log(), plan, [plan.new_path])
@@ -327,11 +329,13 @@ class TestCommitFlowHelpers:
         )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_has_staged_changes",
-            lambda repo_root: False,
+            lambda repo_root, paths: False,
         )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_commit",
-            lambda message, repo_root: (_ for _ in ()).throw(AssertionError("should not commit")),
+            lambda message, repo_root, paths: (_ for _ in ()).throw(
+                AssertionError("should not commit")
+            ),
         )
 
         commit_changes(Log(), plan, [plan.new_path])
@@ -353,7 +357,7 @@ class TestCommitFlowHelpers:
         with pytest.raises(RuntimeError, match="Working tree has uncommitted changes"):
             prepare_pr_branch(Log(), plan)
 
-    def test_prepare_pr_branch_resets_stale_remote_branch_without_open_pr(
+    def test_prepare_pr_branch_uses_fetched_base_for_stale_remote_branch(
         self, monkeypatch, tmp_path: Path
     ):
         context = make_context(tmp_path)
@@ -390,28 +394,25 @@ class TestCommitFlowHelpers:
             lambda repo_root, branch: calls.append(("fetch", branch, None)) or True,
         )
         monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_reset_branch",
-            lambda branch, repo_root, start_point: calls.append(("reset", branch, start_point)),
-        )
-        monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_checkout_branch",
             lambda branch, repo_root, create=False, start_point=None, track_remote=False: (
                 calls.append(("checkout", branch, start_point))
             ),
         )
 
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.run",
+            lambda cmd, cwd: CompletedProcess(cmd, 0, stdout="fetched-base\n"),
+        )
         feature_branch, existing_pr, pr_head = prepare_pr_branch(Log(), plan)
 
         assert feature_branch == context.feature_branch
         assert existing_pr is None
-        assert pr_head is None
+        assert pr_head == "fetched-base"
         assert ("fetch", context.base_branch, None) in calls
-        assert ("reset", context.feature_branch, f"origin/{context.base_branch}") in calls
         assert not any(call[0] == "checkout" for call in calls)
 
-    def test_prepare_pr_branch_aborts_stale_branch_reset_when_base_fetch_fails(
-        self, monkeypatch, tmp_path: Path
-    ):
+    def test_prepare_pr_branch_aborts_when_base_fetch_fails(self, monkeypatch, tmp_path: Path):
         context = make_context(tmp_path)
         plan = build_update_plan(context, "0.0.11", keep_old=False)
         calls: list[tuple[str, str, str | None]] = []
@@ -445,10 +446,6 @@ class TestCommitFlowHelpers:
             "overlay_tools.cli.update_ebuild.git_fetch_branch",
             lambda repo_root, branch: calls.append(("fetch", branch, None)) and False,
         )
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_reset_branch",
-            lambda branch, repo_root, start_point: calls.append(("reset", branch, start_point)),
-        )
 
         with pytest.raises(
             RuntimeError,
@@ -457,7 +454,6 @@ class TestCommitFlowHelpers:
             prepare_pr_branch(Log(), plan)
 
         assert ("fetch", context.base_branch, None) in calls
-        assert not any(call[0] == "reset" for call in calls)
 
     def test_prepare_pr_branch_reuses_remote_branch_with_open_pr(self, monkeypatch, tmp_path: Path):
         context = make_context(tmp_path)
@@ -500,10 +496,6 @@ class TestCommitFlowHelpers:
             lambda repo_root, branch: calls.append(("fetch", branch)) or True,
         )
         monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_reset_branch",
-            lambda branch, repo_root, start_point: calls.append(("reset", branch)),
-        )
-        monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_checkout_branch",
             lambda branch, repo_root, create=False, start_point=None, track_remote=False: (
                 calls.append(("checkout", branch))
@@ -521,7 +513,6 @@ class TestCommitFlowHelpers:
         assert pr_head == "fetched-head"
         assert ("fetch", context.feature_branch) in calls
         assert not any(call[0] == "checkout" for call in calls)
-        assert not any(call[0] == "reset" for call in calls)
 
     def test_collect_paths_to_stage_skips_missing_deleted_cache(self, tmp_path: Path):
         context = make_context(tmp_path)
@@ -858,6 +849,79 @@ class TestCommitFlowHelpers:
         ) not in messages
 
 
+@pytest.mark.parametrize("gh_available", [True, False])
+def test_no_pr_preserves_unpublished_branch(monkeypatch, tmp_path: Path, capsys, gh_available):
+    checkout, pkg = make_pr_repo(tmp_path)
+    branch = "update/cat-pkg"
+
+    def git(*args: str) -> str:
+        return run(
+            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def require_gh() -> None:
+        if not gh_available:
+            raise ExternalToolMissingError("gh")
+
+    monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", require_gh)
+    monkeypatch.setattr(
+        "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+        lambda *args, **kwargs: None,
+    )
+    remote = tmp_path / "origin.git"
+    git("clone", "--bare", ".", str(remote))
+    git("remote", "add", "origin", str(remote))
+    git("checkout", "-b", branch)
+    git("commit", "--allow-empty", "-m", "Unpublished work")
+    tip = git("rev-parse", "HEAD")
+    git("checkout", "master")
+
+    # Even a version that would be skipped must not reset the local branch.
+    result = main(["--pr", "-v", "1.2.0", str(pkg)])
+    assert git("rev-parse", branch) == tip
+    assert result == 1
+    assert "unpublished local commits" in capsys.readouterr().err
+    assert git("branch", "--show-current") == "master"
+    assert git("status", "--porcelain") == ""
+
+
+def test_non_pr_commit_preserves_unrelated_staged_changes(monkeypatch, tmp_path: Path):
+    checkout, pkg = make_pr_repo(tmp_path)
+    cache = checkout / "metadata" / "md5-cache" / "cat"
+
+    def git(*args: str) -> str:
+        return run(
+            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    monkeypatch.delenv("OVERLAY_TOOLS_KEEP_VERSIONS", raising=False)
+    monkeypatch.setattr(
+        "overlay_tools.cli.update_ebuild.run_ebuild_manifest",
+        lambda path: (path.parent / "Manifest").write_text("updated\n"),
+    )
+    monkeypatch.setattr(
+        "overlay_tools.cli.update_ebuild.run_egencache_update",
+        lambda *args, **kwargs: (cache / "pkg-1.3.0").write_text("new metadata\n"),
+    )
+    notes = checkout / "notes.txt"
+    notes.write_text("staged\n")
+    git("add", "notes.txt")
+    notes.write_text("unstaged\n")
+
+    assert main(["-y", "-v", "1.3.0", str(pkg)]) == 0
+    assert git("diff", "--name-only", "--no-renames", "HEAD^", "HEAD").splitlines() == [
+        "cat/pkg/Manifest",
+        "cat/pkg/pkg-1.0.0.ebuild",
+        "cat/pkg/pkg-1.3.0.ebuild",
+        "metadata/md5-cache/cat/pkg-1.0.0",
+        "metadata/md5-cache/cat/pkg-1.3.0",
+    ]
+    assert git("diff", "--cached", "--name-only") == "notes.txt"
+    assert not git_has_staged_changes(checkout, [pkg / "Manifest"])
+    assert git("show", ":notes.txt") == "staged"
+    assert notes.read_text() == "unstaged\n"
+
+
 class TestPrGuardrails:
     def test_refreshes_open_hex_pr_from_its_latest_ebuild(
         self, monkeypatch, tmp_path: Path, capsys
@@ -1157,10 +1221,10 @@ class TestPrGuardrails:
             "overlay_tools.cli.update_ebuild.git_add", lambda paths, repo_root: None
         )
         monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_has_staged_changes", lambda repo_root: True
+            "overlay_tools.cli.update_ebuild.git_has_staged_changes", lambda repo_root, paths: True
         )
         monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_commit", lambda message, repo_root: None
+            "overlay_tools.cli.update_ebuild.git_commit", lambda message, repo_root, paths: None
         )
 
         result = main(["-y", "--version", "1.0.1", str(pkg_path)])
@@ -1237,7 +1301,10 @@ class TestPrGuardrails:
         assert git("status", "--porcelain") == ""
         assert git("rev-parse", "update/cat-pkg") == git("rev-parse", "master")
 
-    def test_pr_failure_after_commit_preserves_commit(self, monkeypatch, tmp_path: Path):
+    @pytest.mark.parametrize("behind_base", [False, True])
+    def test_pr_failure_after_commit_preserves_commit(
+        self, monkeypatch, tmp_path: Path, behind_base
+    ):
         checkout, pkg = make_pr_repo(tmp_path)
         cache = checkout / "metadata" / "md5-cache" / "cat"
 
@@ -1245,6 +1312,13 @@ class TestPrGuardrails:
             return run(
                 ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
             ).stdout.strip()
+
+        if behind_base:
+            git("branch", "update/cat-pkg")
+            git("commit", "--allow-empty", "-m", "New base commit")
+            remote = tmp_path / "origin.git"
+            git("clone", "--bare", ".", str(remote))
+            git("remote", "add", "origin", str(remote))
 
         def write_manifest(path: Path) -> None:
             (path.parent / "Manifest").write_text("updated\n", encoding="utf-8")
@@ -1268,7 +1342,7 @@ class TestPrGuardrails:
 
         assert git("branch", "--show-current") == "master"
         assert git("status", "--porcelain") == ""
-        assert git("rev-parse", "update/cat-pkg") != git("rev-parse", "master")
+        assert git("rev-parse", "update/cat-pkg^") == git("rev-parse", "master")
         assert git("show", "update/cat-pkg:cat/pkg/pkg-1.3.0.ebuild") == "EAPI=8"
         assert not (pkg / "pkg-1.3.0.ebuild").exists()
 
