@@ -81,6 +81,42 @@ def gh_find_pr_by_head(
         return None
 
 
+def gh_last_merged_head(repo_root: Path, *, head: str, base: str) -> str | None:
+    """Return the published tip even if a squash merge deleted the remote branch."""
+    try:
+        gh_require_available()
+    except ExternalToolMissingError:
+        return None
+    cmd = [
+        "gh",
+        "api",
+        "--method",
+        "GET",
+        "repos/{owner}/{repo}/pulls",
+        "-f",
+        "state=closed",
+        "-F",
+        f"head={{owner}}:{head}",
+        "-f",
+        f"base={base}",
+        "-f",
+        "per_page=100",
+    ]
+    page = 1
+    while True:
+        result = run([*cmd, "-f", f"page={page}"], cwd=repo_root)
+        prs = json.loads(result.stdout or "[]")
+        for pr in prs:
+            if not pr["merged_at"]:
+                continue
+            repo = pr["head"]["repo"]
+            if repo and repo["id"] == pr["base"]["repo"]["id"]:
+                return pr["head"]["sha"]
+        if len(prs) < 100:
+            return None
+        page += 1
+
+
 def gh_find_open_update_pr_for_package(
     repo_root: Path,
     *,

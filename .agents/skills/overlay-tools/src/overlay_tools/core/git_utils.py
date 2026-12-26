@@ -69,7 +69,7 @@ def git_default_branch(repo_root: Path) -> str:
 def git_fetch_branch(repo_root: Path, branch: str, *, remote: str = "origin") -> bool:
     """Fetch a specific branch from remote. Returns True if successful."""
     result = run(
-        ["git", "fetch", remote, branch],
+        ["git", "fetch", remote, f"refs/heads/{branch}"],
         cwd=repo_root,
         check=False,
         capture=True,
@@ -139,19 +139,19 @@ def git_checkout_branch(
     run(cmd, cwd=repo_root, check=True)
 
 
-def git_reset_branch(branch: str, repo_root: Path, start_point: str) -> None:
-    """Create or reset a local branch to start_point and check it out."""
-    run(["git", "checkout", "-B", branch, start_point], cwd=repo_root, check=True)
-
-
 def git_branch_exists(branch: str, repo_root: Path, *, remote: bool = False) -> bool:
     if remote:
         result = run(
-            ["git", "ls-remote", "--heads", "origin", branch],
+            ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"],
             cwd=repo_root,
             check=False,
             capture=True,
         )
+        if (
+            result.returncode
+            and "origin" in run(["git", "remote"], cwd=repo_root).stdout.splitlines()
+        ):
+            result.check_returncode()
         return bool(result.stdout.strip())
     else:
         result = run(
@@ -178,25 +178,45 @@ def git_push(
         cmd.append("--force-with-lease")
     cmd.append(remote)
     if branch:
-        cmd.append(branch)
+        cmd.append(f"refs/heads/{branch}")
     run(cmd, cwd=repo_root, check=True)
 
 
 def git_add(paths: list[Path], repo_root: Path) -> None:
     if not paths:
         return
-    run(["git", "add", "--"] + [str(p) for p in paths], cwd=repo_root, check=True)
+    run(["git", "--literal-pathspecs", "add", "--", *map(str, paths)], cwd=repo_root, check=True)
 
 
-def git_commit(message: str, repo_root: Path) -> None:
-    run(["git", "commit", "-m", message], cwd=repo_root, check=True)
+def git_commit(message: str, repo_root: Path, paths: list[Path]) -> None:
+    if not paths:
+        raise ValueError("No paths to commit")
+    run(
+        ["git", "--literal-pathspecs", "commit", "--only", "-m", message, "--", *map(str, paths)],
+        cwd=repo_root,
+        check=True,
+    )
 
 
-def git_has_staged_changes(repo_root: Path) -> bool:
-    result = run(["git", "diff", "--cached", "--quiet"], cwd=repo_root, check=False)
-    if result.returncode not in (0, 1):
-        result.check_returncode()
-    return result.returncode == 1
+def git_staged_paths(repo_root: Path, paths: list[Path]) -> list[Path]:
+    if not paths:
+        return []
+    # Keep both sides of renames and omit staged additions that retention removed.
+    result = run(
+        [
+            "git",
+            "--literal-pathspecs",
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--",
+            *map(str, paths),
+        ],
+        cwd=repo_root,
+    )
+    return [Path(name) for name in result.stdout.split("\0") if name]
 
 
 def git_status(repo_root: Path) -> str:
