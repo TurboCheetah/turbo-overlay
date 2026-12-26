@@ -81,6 +81,35 @@ def gh_find_pr_by_head(
         return None
 
 
+def gh_last_merged_head(repo_root: Path, *, head: str, base: str) -> str | None:
+    """Return the published tip even if a squash merge deleted the remote branch."""
+    try:
+        gh_require_available()
+    except ExternalToolMissingError:
+        return None
+    result = run(
+        [
+            "gh",
+            "pr",
+            "list",
+            "--state",
+            "merged",
+            "--head",
+            head,
+            "--base",
+            base,
+            "--limit",
+            "1",
+            "--json",
+            "headRefOid,isCrossRepository",
+            "--jq",
+            ".[] | select(.isCrossRepository == false) | .headRefOid",
+        ],
+        cwd=repo_root,
+    )
+    return result.stdout.strip() or None
+
+
 def gh_find_open_update_pr_for_package(
     repo_root: Path,
     *,

@@ -868,6 +868,9 @@ def test_no_pr_preserves_unpublished_branch(monkeypatch, tmp_path: Path, capsys,
         "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
         lambda *args, **kwargs: None,
     )
+    monkeypatch.setattr(
+        "overlay_tools.core.gh_utils.run", lambda *a, **kw: CompletedProcess([], 0, stdout="")
+    )
     remote = tmp_path / "origin.git"
     git("clone", "--bare", ".", str(remote))
     git("remote", "add", "origin", str(remote))
@@ -883,6 +886,77 @@ def test_no_pr_preserves_unpublished_branch(monkeypatch, tmp_path: Path, capsys,
     assert "unpublished local commits" in capsys.readouterr().err
     assert git("branch", "--show-current") == "master"
     assert git("status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("obstacle", [None, "unpublished", "occupied"])
+def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, obstacle):
+    checkout, pkg = make_pr_repo(tmp_path)
+    branch = "update/cat-pkg"
+
+    def git(*args: str) -> str:
+        return run(
+            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    remote = tmp_path / "origin.git"
+    git("clone", "--bare", ".", str(remote))
+    git("remote", "add", "origin", str(remote))
+    git("checkout", "-b", branch)
+    (pkg / "pkg-1.3.0.ebuild").write_text("EAPI=8\n")
+    git("add", ".")
+    git("commit", "-m", "Update to 1.3.0")
+    git("push", "origin", branch)
+    published = git("rev-parse", "HEAD")
+    git("checkout", "master")
+    git("merge", "--squash", branch)
+    git("commit", "-m", "Squash update (#1)")
+    git("push", "origin", "master", f":{branch}")
+    fresh = f"{branch}-1.4.0"
+    if obstacle == "occupied":
+        git("branch", fresh, published)
+    if obstacle == "unpublished":
+        git("checkout", branch)
+        git("commit", "--allow-empty", "-m", "Local work after publication")
+        git("checkout", "master")
+    original = git("rev-parse", branch)
+
+    def github(cmd, **kwargs):
+        if (
+            "merged" in cmd
+            and cmd[cmd.index("--head") + 1] == branch
+            and cmd[cmd.index("--base") + 1] == "master"
+        ):
+            return CompletedProcess(cmd, 0, stdout=published + "\n")
+        return CompletedProcess(cmd, 0, stdout="[]")
+
+    monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+    monkeypatch.setattr("overlay_tools.core.gh_utils.run", github)
+    monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", lambda path: None)
+    cache = checkout / "metadata" / "md5-cache" / "cat"
+    monkeypatch.setattr(
+        "overlay_tools.cli.update_ebuild.run_egencache_update",
+        lambda *a, **kw: (cache / "pkg-1.4.0").write_text("new metadata\n"),
+    )
+    monkeypatch.setattr(
+        "overlay_tools.core.gh_utils.gh_create_pr",
+        lambda *a, **kw: PullRequestRef(2, "https://example.test/pull/2", "OPEN"),
+    )
+    monkeypatch.setattr("overlay_tools.core.gh_utils.gh_add_pr_label", lambda *a, **kw: None)
+
+    result = main(["--pr", "-v", "1.4.0", str(pkg)])
+    assert git("rev-parse", branch) == original
+    assert git("branch", "--show-current") == "master"
+    assert git("status", "--porcelain") == ""
+    if obstacle:
+        assert result == 1
+        if obstacle == "occupied":
+            assert git("rev-parse", fresh) == published
+        assert git("ls-remote", "--heads", "origin", "update/*") == ""
+    else:
+        assert result == 0
+        new = f"origin/{fresh}"
+        assert git("rev-parse", f"{new}^") == git("rev-parse", "master")
+        assert git("show", f"{new}:cat/pkg/pkg-1.4.0.ebuild") == "EAPI=8"
 
 
 def test_non_pr_commit_preserves_unrelated_staged_changes(monkeypatch, tmp_path: Path):

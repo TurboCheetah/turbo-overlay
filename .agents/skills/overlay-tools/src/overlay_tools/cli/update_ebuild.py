@@ -385,7 +385,11 @@ def render_dry_run(
 def prepare_pr_branch(
     log: Logger, plan: UpdatePlan, *, dry_run: bool = False
 ) -> tuple[str, PullRequestRef | None, str | None]:
-    from overlay_tools.core.gh_utils import gh_find_open_update_pr_for_package, gh_require_available
+    from overlay_tools.core.gh_utils import (
+        gh_find_open_update_pr_for_package,
+        gh_last_merged_head,
+        gh_require_available,
+    )
 
     repo_root = plan.context.repo_root
     if not dry_run and git_has_changes(repo_root):
@@ -427,10 +431,25 @@ def prepare_pr_branch(
                 check=False,
             )
             if result.returncode == 1:
-                raise RuntimeError(
-                    f"{feature_branch} has unpublished local commits or diverges from "
-                    f"origin/{source}. Reconcile them before retrying the PR update."
-                )
+                # Squash merges leave the published tip outside the base's ancestry.
+                package_branch = generate_branch_name(plan.context.category, plan.context.name)
+                tip = run(["git", "rev-parse", local_ref], cwd=repo_root).stdout.strip()
+                if (
+                    existing_pr_ref
+                    or feature_branch != package_branch
+                    or gh_last_merged_head(repo_root, head=feature_branch, base=base_branch) != tip
+                ):
+                    raise RuntimeError(
+                        f"{feature_branch} has unpublished local commits or diverges from "
+                        f"origin/{source}. Reconcile them before retrying the PR update."
+                    )
+                fresh = f"{feature_branch}-{plan.normalized_version}"
+                if git_branch_exists(f"refs/heads/{fresh}", repo_root) or git_branch_exists(
+                    fresh, repo_root, remote=True
+                ):
+                    raise RuntimeError(f"{fresh} already exists. Choose another --branch.")
+                log.step("pr", f"preserve merged {feature_branch} and create {fresh}")
+                return fresh, None, head
             result.check_returncode()
         return feature_branch, existing_pr_ref, head
 
