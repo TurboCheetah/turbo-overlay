@@ -1044,10 +1044,34 @@ def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obs
         assert git("show", f"{new}:cat/pkg/pkg-1.4.0.ebuild") == "EAPI=8"
 
 
-@pytest.mark.parametrize("staged_old_version", [False, True])
-def test_non_pr_commit_preserves_unrelated_staged_changes(
-    monkeypatch, tmp_path: Path, staged_old_version
-):
+@pytest.mark.parametrize(
+    "relative", ["cat/pkg/pkg-0.9.0.ebuild", "metadata/md5-cache/cat/pkg-1.0.0"]
+)
+def test_non_pr_refuses_to_drop_local_work(monkeypatch, tmp_path: Path, relative):
+    checkout, pkg = make_pr_repo(tmp_path)
+    monkeypatch.delenv("OVERLAY_TOOLS_KEEP_VERSIONS", raising=False)
+
+    def git(*args: str) -> str:
+        return run(
+            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    old = checkout / relative
+    old.write_text("staged\n")
+    git("add", relative)
+    if old.suffix != ".ebuild":
+        old.write_text("unstaged\n")
+    original = old.read_text()
+    head = git("rev-parse", "HEAD")
+    for flags in (["--dry-run"], []):
+        assert main([*flags, "-y", "-v", "1.3.0", str(pkg)]) == 1
+        assert old.read_text() == original
+        assert git("show", f":{relative}") == "staged"
+        assert git("rev-parse", "HEAD") == head
+        assert not (pkg / "pkg-1.3.0.ebuild").exists()
+
+
+def test_non_pr_commit_preserves_unrelated_staged_changes(monkeypatch, tmp_path: Path):
     checkout, pkg = make_pr_repo(tmp_path)
     cache = checkout / "metadata" / "md5-cache" / "cat"
 
@@ -1065,10 +1089,6 @@ def test_non_pr_commit_preserves_unrelated_staged_changes(
         "overlay_tools.cli.update_ebuild.run_egencache_update",
         lambda *args, **kwargs: (cache / "pkg-1.3.0").write_text("new metadata\n"),
     )
-    if staged_old_version:
-        old = pkg / "pkg-0.9.0.ebuild"
-        old.write_text("EAPI=8\n")
-        git("add", str(old))
     notes = checkout / "notes.txt"
     notes.write_text("staged\n")
     git("add", "notes.txt")

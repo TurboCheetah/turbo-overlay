@@ -867,6 +867,18 @@ def main(argv: list[str] | None = None) -> int:
                 keep_old=args.keep_old,
             )
 
+        elif context.is_git and plan.drop_ebuilds:
+            drops = [
+                *(str(ebuild.path) for ebuild in plan.drop_ebuilds),
+                *map(str, plan.drop_cache_paths),
+            ]
+            status = run(
+                ["git", "--literal-pathspecs", "status", "--porcelain", "--ignored", "--", *drops],
+                cwd=context.repo_root,
+            )
+            if status.stdout:
+                raise RuntimeError(f"Refusing to drop files with local changes:\n{status.stdout}")
+
         render_header(log, args, plan)
         if args.dry_run:
             return render_dry_run(log, args, plan, tree_paths=tree_paths)
