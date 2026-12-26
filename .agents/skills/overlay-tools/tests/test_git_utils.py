@@ -1,5 +1,8 @@
 from pathlib import Path
+from subprocess import CalledProcessError, run
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from overlay_tools.core.git_utils import (
     git_branch_exists,
@@ -189,6 +192,16 @@ class TestGitBranchExists:
                 returncode=0, stdout="abc123 refs/heads/feature/test\n"
             )
             assert git_branch_exists("feature/test", tmp_path, remote=True) is True
+
+    def test_unreachable_origin_is_not_an_available_branch(self, tmp_path):
+        run(["git", "init", "-q"], cwd=tmp_path, check=True)
+        run(
+            ["git", "remote", "add", "origin", str(tmp_path / "missing.git")],
+            cwd=tmp_path,
+            check=True,
+        )
+        with pytest.raises(CalledProcessError):
+            git_branch_exists("update/cat-pkg", tmp_path, remote=True)
 
     def test_remote_branch_not_exists(self, tmp_path):
         with patch("overlay_tools.core.git_utils.run") as mock_run:

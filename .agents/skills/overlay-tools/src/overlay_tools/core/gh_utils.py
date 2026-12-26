@@ -87,28 +87,34 @@ def gh_last_merged_head(repo_root: Path, *, head: str, base: str) -> str | None:
         gh_require_available()
     except ExternalToolMissingError:
         return None
-    result = run(
-        [
-            "gh",
-            "pr",
-            "list",
-            "--state",
-            "merged",
-            "--head",
-            head,
-            "--base",
-            base,
-            "--limit",
-            "100",
-            "--json",
-            "headRefOid,isCrossRepository",
-        ],
-        cwd=repo_root,
-    )
-    for pr in json.loads(result.stdout or "[]"):
-        if pr.get("isCrossRepository") is False:
-            return pr.get("headRefOid")
-    return None
+    cmd = [
+        "gh",
+        "api",
+        "--method",
+        "GET",
+        "repos/{owner}/{repo}/pulls",
+        "-f",
+        "state=closed",
+        "-F",
+        f"head={{owner}}:{head}",
+        "-f",
+        f"base={base}",
+        "-f",
+        "per_page=100",
+    ]
+    page = 1
+    while True:
+        result = run([*cmd, "-f", f"page={page}"], cwd=repo_root)
+        prs = json.loads(result.stdout or "[]")
+        for pr in prs:
+            if not pr["merged_at"]:
+                continue
+            repo = pr["head"]["repo"]
+            if repo and repo["id"] == pr["base"]["repo"]["id"]:
+                return pr["head"]["sha"]
+        if len(prs) < 100:
+            return None
+        page += 1
 
 
 def gh_find_open_update_pr_for_package(

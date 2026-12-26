@@ -142,11 +142,16 @@ def git_checkout_branch(
 def git_branch_exists(branch: str, repo_root: Path, *, remote: bool = False) -> bool:
     if remote:
         result = run(
-            ["git", "ls-remote", "--heads", "origin", branch],
+            ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"],
             cwd=repo_root,
             check=False,
             capture=True,
         )
+        if (
+            result.returncode
+            and "origin" in run(["git", "remote"], cwd=repo_root).stdout.splitlines()
+        ):
+            result.check_returncode()
         return bool(result.stdout.strip())
     else:
         result = run(

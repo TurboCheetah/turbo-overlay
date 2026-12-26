@@ -403,7 +403,7 @@ class TestCommitFlowHelpers:
 
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.run",
-            lambda cmd, cwd: CompletedProcess(cmd, 0, stdout="fetched-base\n"),
+            lambda cmd, cwd, **kwargs: CompletedProcess(cmd, 0, stdout="fetched-base\n"),
         )
         feature_branch, existing_pr, pr_head = prepare_pr_branch(Log(), plan)
 
@@ -889,6 +889,42 @@ def test_no_pr_preserves_unpublished_branch(monkeypatch, tmp_path: Path, capsys,
     assert git("status", "--porcelain") == ""
 
 
+@pytest.mark.parametrize("local", [False, True])
+def test_remote_divergence_stops_before_writing(monkeypatch, tmp_path: Path, capsys, local):
+    checkout, pkg = make_pr_repo(tmp_path)
+    branch = "update/cat-pkg"
+
+    def git(*args: str) -> str:
+        return run(
+            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    remote = tmp_path / "origin.git"
+    git("clone", "--bare", ".", str(remote))
+    git("remote", "add", "origin", str(remote))
+    if local:
+        git("branch", branch)
+    git("checkout", "-b", "other")
+    git("commit", "--allow-empty", "-m", "Remote-only work")
+    git("push", "origin", f"HEAD:refs/heads/{branch}")
+    git("checkout", "master")
+    monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+    monkeypatch.setattr(
+        "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package", lambda *a, **kw: None
+    )
+    monkeypatch.setattr(
+        "overlay_tools.cli.update_ebuild.run_ebuild_manifest",
+        lambda path: pytest.fail("wrote files"),
+    )
+    for flags in (["--dry-run"], []):
+        assert main(["--pr", "-v", "1.3.0", str(pkg), *flags]) == 1
+        assert f"origin/{branch}" in capsys.readouterr().err
+    assert git("branch", "--show-current") == "master"
+    assert git("status", "--porcelain") == ""
+    assert git("branch", "--list", branch) == (branch if local else "")
+    assert git("rev-parse", f"origin/{branch}") == git("rev-parse", "other")
+
+
 @pytest.mark.parametrize("obstacle", [None, "unpublished", "occupied", "remote", "retry"])
 def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obstacle):
     checkout, pkg = make_pr_repo(tmp_path)
@@ -924,20 +960,19 @@ def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obs
     original = git("rev-parse", branch)
 
     def github(cmd, **kwargs):
-        if (
-            "merged" in cmd
-            and cmd[cmd.index("--head") + 1] == branch
-            and cmd[cmd.index("--base") + 1] == "master"
-        ):
-            # A fork can use the same branch name and appear first in the results.
-            prs = [
-                {"isCrossRepository": True, "headRefOid": "f" * 40},
-                {"isCrossRepository": False, "headRefOid": published},
-                {"isCrossRepository": False, "headRefOid": "a" * 40},
-            ]
-            limit = int(cmd[cmd.index("--limit") + 1])
-            return CompletedProcess(cmd, 0, stdout=json.dumps(prs[:limit]))
-        return CompletedProcess(cmd, 0, stdout="[]")
+        if "api" not in cmd:
+            return CompletedProcess(cmd, 0, stdout="[]")
+        assert f"head={{owner}}:{branch}" in cmd and "base=master" in cmd
+        closed = {"merged_at": None}
+        merged = {"merged_at": "2026-12-01", "head": {"sha": published}}
+        fork = {"merged_at": "2026-12-02", "head": {"sha": "f" * 40}}
+        for pr, repo in [(merged, 1), (fork, 2)]:
+            pr["head"]["repo"] = {"id": repo}
+            pr["base"] = {"repo": {"id": 1}}
+        if "page=1" in cmd:
+            return CompletedProcess(cmd, 0, stdout=json.dumps([closed] * 99 + [fork]))
+        assert "page=2" in cmd
+        return CompletedProcess(cmd, 0, stdout=json.dumps([merged]))
 
     monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
     monkeypatch.setattr("overlay_tools.core.gh_utils.run", github)

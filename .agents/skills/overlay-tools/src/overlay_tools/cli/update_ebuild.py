@@ -429,7 +429,10 @@ def prepare_pr_branch(
     local_ref = f"refs/heads/{feature_branch}"
     local_exists = git_branch_exists(local_ref, repo_root)
     base_branch = plan.context.base_branch
-    if existing_pr_ref or local_exists or git_branch_exists(feature_branch, repo_root, remote=True):
+    remote_exists = existing_pr_ref is not None or git_branch_exists(
+        feature_branch, repo_root, remote=True
+    )
+    if remote_exists or local_exists:
         source = feature_branch if existing_pr_ref else base_branch
         if not git_fetch_branch(repo_root, source):
             raise RuntimeError(f"Failed to fetch origin/{source} for {feature_branch}")
@@ -456,6 +459,14 @@ def prepare_pr_branch(
                 raise RuntimeError(f"{fresh} already exists. Choose another --branch.")
             log.step("pr", f"preserve merged {feature_branch} and use {fresh}")
             return fresh, None, head
+        if not existing_pr_ref and remote_exists:
+            if not git_fetch_branch(repo_root, feature_branch):
+                raise RuntimeError(f"Failed to fetch origin/{feature_branch}")
+            if not _can_fast_forward(repo_root, "FETCH_HEAD", head):
+                raise RuntimeError(
+                    f"origin/{feature_branch} has commits outside origin/{base_branch}. "
+                    "Reconcile them or choose another --branch."
+                )
         return feature_branch, existing_pr_ref, head
 
     if dry_run:
