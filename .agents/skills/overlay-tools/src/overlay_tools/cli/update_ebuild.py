@@ -382,6 +382,16 @@ def render_dry_run(
     return 0
 
 
+def _can_fast_forward(repo_root: Path, local_ref: str, head: str) -> bool:
+    result = run(
+        ["git", "merge-base", "--is-ancestor", local_ref, head], cwd=repo_root, check=False
+    )
+    if result.returncode == 1:
+        return False
+    result.check_returncode()
+    return True
+
+
 def prepare_pr_branch(
     log: Logger, plan: UpdatePlan, *, dry_run: bool = False
 ) -> tuple[str, PullRequestRef | None, str | None]:
@@ -424,33 +434,31 @@ def prepare_pr_branch(
         if not git_fetch_branch(repo_root, source):
             raise RuntimeError(f"Failed to fetch origin/{source} for {feature_branch}")
         head = run(["git", "rev-parse", "FETCH_HEAD"], cwd=repo_root).stdout.strip()
-        if local_exists and (existing_pr_ref or not dry_run):
-            result = run(
-                ["git", "merge-base", "--is-ancestor", local_ref, head],
-                cwd=repo_root,
-                check=False,
-            )
-            if result.returncode == 1:
-                # Squash merges leave the published tip outside the base's ancestry.
-                package_branch = generate_branch_name(plan.context.category, plan.context.name)
-                tip = run(["git", "rev-parse", local_ref], cwd=repo_root).stdout.strip()
-                if (
-                    existing_pr_ref
-                    or feature_branch != package_branch
-                    or gh_last_merged_head(repo_root, head=feature_branch, base=base_branch) != tip
-                ):
-                    raise RuntimeError(
-                        f"{feature_branch} has unpublished local commits or diverges from "
-                        f"origin/{source}. Reconcile them before retrying the PR update."
-                    )
-                fresh = f"{feature_branch}-{plan.normalized_version}"
-                if git_branch_exists(f"refs/heads/{fresh}", repo_root) or git_branch_exists(
-                    fresh, repo_root, remote=True
-                ):
-                    raise RuntimeError(f"{fresh} already exists. Choose another --branch.")
-                log.step("pr", f"preserve merged {feature_branch} and create {fresh}")
-                return fresh, None, head
-            result.check_returncode()
+        if local_exists and not _can_fast_forward(repo_root, local_ref, head):
+            # Squash merges leave the published tip outside the base's ancestry.
+            package_branch = generate_branch_name(plan.context.category, plan.context.name)
+            tip = run(["git", "rev-parse", local_ref], cwd=repo_root).stdout.strip()
+            if (
+                existing_pr_ref
+                or feature_branch != package_branch
+                or gh_last_merged_head(repo_root, head=feature_branch, base=base_branch) != tip
+            ):
+                if dry_run and not existing_pr_ref:
+                    log.warning(f"Previewing {source} only because {feature_branch} has diverged")
+                    return feature_branch, None, head
+                raise RuntimeError(
+                    f"{feature_branch} has unpublished local commits or diverges from "
+                    f"origin/{source}. Reconcile them before retrying the PR update."
+                )
+            fresh = f"{feature_branch}-{plan.normalized_version}"
+            fresh_ref = f"refs/heads/{fresh}"
+            if git_branch_exists(fresh, repo_root, remote=True) or (
+                git_branch_exists(fresh_ref, repo_root)
+                and not _can_fast_forward(repo_root, fresh_ref, head)
+            ):
+                raise RuntimeError(f"{fresh} already exists. Choose another --branch.")
+            log.step("pr", f"preserve merged {feature_branch} and use {fresh}")
+            return fresh, None, head
         return feature_branch, existing_pr_ref, head
 
     if dry_run:

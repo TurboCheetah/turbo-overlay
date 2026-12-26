@@ -888,8 +888,8 @@ def test_no_pr_preserves_unpublished_branch(monkeypatch, tmp_path: Path, capsys,
     assert git("status", "--porcelain") == ""
 
 
-@pytest.mark.parametrize("obstacle", [None, "unpublished", "occupied"])
-def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, obstacle):
+@pytest.mark.parametrize("obstacle", [None, "unpublished", "occupied", "remote", "retry"])
+def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obstacle):
     checkout, pkg = make_pr_repo(tmp_path)
     branch = "update/cat-pkg"
 
@@ -914,6 +914,8 @@ def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, obstacle):
     fresh = f"{branch}-1.4.0"
     if obstacle == "occupied":
         git("branch", fresh, published)
+    if obstacle == "remote":
+        git("push", "origin", f"master:refs/heads/{fresh}")
     if obstacle == "unpublished":
         git("checkout", branch)
         git("commit", "--allow-empty", "-m", "Local work after publication")
@@ -943,15 +945,34 @@ def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, obstacle):
     )
     monkeypatch.setattr("overlay_tools.core.gh_utils.gh_add_pr_label", lambda *a, **kw: None)
 
-    result = main(["--pr", "-v", "1.4.0", str(pkg)])
+    args = ["--pr", "-v", "1.4.0", str(pkg)]
+    if obstacle is None:
+        assert main([*args, "--dry-run"]) == 0
+        assert fresh in capsys.readouterr().err
+        assert not git("branch", "--list", fresh)
+    if obstacle == "retry":
+
+        def fail_manifest(path):
+            raise OSError("interrupted")
+
+        with monkeypatch.context() as failure:
+            failure.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", fail_manifest)
+            assert main(args) == 1
+        assert git("rev-parse", fresh) == git("rev-parse", "master")
+        assert git("status", "--porcelain") == ""
+
+    result = main(args)
     assert git("rev-parse", branch) == original
     assert git("branch", "--show-current") == "master"
     assert git("status", "--porcelain") == ""
-    if obstacle:
+    if obstacle in ("occupied", "unpublished", "remote"):
         assert result == 1
         if obstacle == "occupied":
             assert git("rev-parse", fresh) == published
-        assert git("ls-remote", "--heads", "origin", "update/*") == ""
+        if obstacle == "remote":
+            assert git("rev-parse", f"origin/{fresh}") == git("rev-parse", "master")
+        else:
+            assert git("ls-remote", "--heads", "origin", "update/*") == ""
     else:
         assert result == 0
         new = f"origin/{fresh}"
@@ -1133,6 +1154,9 @@ class TestPrGuardrails:
         monkeypatch.setattr(
             "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
             lambda *args, **kwargs: None,
+        )
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_last_merged_head", lambda *a, **kw: None
         )
         git("checkout", branch)
         assert update("3.4.1", "--dry-run") == 0
