@@ -867,13 +867,22 @@ def main(argv: list[str] | None = None) -> int:
                 keep_old=args.keep_old,
             )
 
-        elif context.is_git and plan.drop_ebuilds:
+        if context.is_git and plan.drop_ebuilds:
             drops = [
                 *(str(ebuild.path) for ebuild in plan.drop_ebuilds),
                 *map(str, plan.drop_cache_paths),
             ]
             status = run(
-                ["git", "--literal-pathspecs", "status", "--porcelain", "--ignored", "--", *drops],
+                [
+                    "git",
+                    "--literal-pathspecs",
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=all",
+                    "--ignored",
+                    "--",
+                    *drops,
+                ],
                 cwd=context.repo_root,
             )
             if status.stdout:

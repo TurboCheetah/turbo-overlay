@@ -1071,6 +1071,28 @@ def test_non_pr_refuses_to_drop_local_work(monkeypatch, tmp_path: Path, relative
         assert not (pkg / "pkg-1.3.0.ebuild").exists()
 
 
+@pytest.mark.parametrize("mode", ["--dry-run", "-y", "--pr"])
+def test_retention_protects_hidden_untracked_ebuild(monkeypatch, tmp_path: Path, capsys, mode):
+    checkout, pkg = make_pr_repo(tmp_path)
+    run(["git", "config", "status.showUntrackedFiles", "no"], cwd=checkout, check=True)
+    monkeypatch.delenv("OVERLAY_TOOLS_KEEP_VERSIONS", raising=False)
+    monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+    monkeypatch.setattr(
+        "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package", lambda *a, **kw: None
+    )
+    monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", lambda path: None)
+    monkeypatch.setattr(
+        "overlay_tools.cli.update_ebuild.run_egencache_update", lambda *a, **kw: None
+    )
+    old = pkg / "pkg-0.9.0.ebuild"
+    old.write_text("local work\n")
+
+    assert main([mode, "-v", "1.3.0", str(pkg)]) == 1
+    assert old.read_text() == "local work\n"
+    assert old.name in capsys.readouterr().err
+    assert not (pkg / "pkg-1.3.0.ebuild").exists()
+
+
 def test_non_pr_commit_preserves_unrelated_staged_changes(monkeypatch, tmp_path: Path):
     checkout, pkg = make_pr_repo(tmp_path)
     cache = checkout / "metadata" / "md5-cache" / "cat"
