@@ -9,7 +9,7 @@ import sys
 
 try:
     payload = json.load(sys.stdin)
-except (ValueError, UnicodeDecodeError):
+except ValueError:
     payload = {}
 if not isinstance(payload, dict):
     payload = {}

@@ -711,8 +711,7 @@ def check_manifest(
                     (files if kind == "AUX" else package) / name,
                     f"Missing {kind} Manifest record",
                 )
-    if report.coverage["manifest_local"] not in {"unchecked", "missing-manifest"}:
-        report.coverage["manifest_local"] = "thin-records-only" if thin else "full-local"
+    report.coverage["manifest_local"] = "thin-records-only" if thin else "full-local"
 
 
 def run_pkgcheck(root: Path, packages: list[str], report: Report) -> None:

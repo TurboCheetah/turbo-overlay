@@ -339,10 +339,7 @@ def render_header(log: Logger, args: argparse.Namespace, plan: UpdatePlan) -> No
         plan.normalized_version,
     )
     if args.pr:
-        if plan.context.is_git:
-            log.step("repo", f"git root {plan.context.repo_root}")
-        else:
-            log.warning(f"Not in a git repository: {plan.context.repo_root}")
+        log.step("repo", f"git root {plan.context.repo_root}")
         log.step("branch", plan.context.feature_branch)
         log.step("base", plan.context.base_branch)
 
@@ -798,8 +795,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.pr and args.skip_git:
         parser.error("--pr cannot be used with --skip-git")
-    if args.pr:
-        args.yes = True
 
     log = Logger(verbose=True, quiet=False)
     set_logger(log)

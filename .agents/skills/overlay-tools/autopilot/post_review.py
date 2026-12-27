@@ -6,7 +6,6 @@ import json
 import os
 import re
 import sys
-import urllib.error
 import urllib.request
 
 REPO = "TurboCheetah/turbo-overlay"
@@ -176,7 +175,7 @@ def main():
             int(os.environ.get("REPLY_TO", "0") or "0"),
             os.environ.get("DRY_RUN", "false").lower() == "true",
         )
-    except (KeyError, TypeError, ValueError, OSError, urllib.error.HTTPError) as exc:
+    except (KeyError, TypeError, ValueError, OSError) as exc:
         print(f"Review post failed: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(outcome))

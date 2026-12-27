@@ -147,8 +147,6 @@ def package_checks(ebuild: str, registry: Path) -> list[dict[str, str]]:
                 or version_suffix.search(match["package"])
             ):
                 raise ValueError(f"invalid exact package atom: {atom}")
-            if any(part in {".", ".."} for part in atom[1:].split("/")):
-                raise ValueError(f"invalid exact package atom: {atom}")
             checks = validate_checks(values)
             if not checks:
                 raise ValueError(f"empty assertion list: {atom}")

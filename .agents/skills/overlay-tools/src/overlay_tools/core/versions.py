@@ -78,8 +78,6 @@ class GentooVersion:
 
 
 def _parse_suffixes(raw_suffixes: str) -> tuple[tuple[str, str | None], ...]:
-    if not raw_suffixes:
-        return ()
     return tuple((m.group("type"), m.group("num")) for m in GENTOO_SUFFIX_RE.finditer(raw_suffixes))
 
 
@@ -113,10 +111,7 @@ def normalize_gentoo_version(v: str, lenient: bool = False) -> str:
         if preview_match:
             v = f"{preview_match.group('base')}_pre{preview_match.group('num')}"
 
-    if GENTOO_VERSION_RE.match(v):
-        return v
-
-    if lenient:
+    if lenient or GENTOO_VERSION_RE.match(v):
         return v
 
     raise VersionError(f"Invalid Gentoo version format: {v}")

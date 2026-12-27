@@ -146,7 +146,6 @@ def fetch_threads(number, deadline=None):
     nodes = []
     cursor = None
     for _ in range(MAX_THREAD_PAGES):
-        _past_deadline(deadline)
         page = gh_within(
             deadline,
             "api",
