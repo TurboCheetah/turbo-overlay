@@ -69,7 +69,6 @@ def test_json_reports_actual_inventory_and_configuration(tmp_path, capsys):
     assert data["configuration"]["eapi"]["profile"] is None
     assert data["configuration"]["manifest"]["thin_manifests"] is None
     assert "full_configuration" not in data
-    assert "pkgcheck scan ." in [item["command"] for item in data["verification"]]
     assert data["verification"] == [
         {"cwd": str(root), "command": "pkgcheck scan ."},
         {"cwd": str(root), "command": "pkgcheck scan -f latest category/package"},
@@ -1008,8 +1007,9 @@ def test_git_does_not_run_checkout_fsmonitor_hook_or_follow_git_environment(
 ):
     root = make_overlay(tmp_path / "selected")
     expected = initialize_git(root)
-    other = make_overlay(tmp_path / "other")
-    initialize_git(other)
+    other = make_overlay(tmp_path / "other", name="other-overlay")
+    other_revision = initialize_git(other)
+    assert other_revision != expected
     marker = tmp_path / "executed"
     hook = root / ".git/fsmonitor-hook"
     hook.write_text(f"#!/bin/sh\ntouch '{marker}'\n")

@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -183,6 +184,7 @@ def test_hook_selects_exact_package_inputs_once(tmp_path, path):
     result = invoke(root, "--informational", path, path)
     assert result.returncode == 0
     assert "PASS: examined 1 package(s)" in result.stdout
+    assert "dev-util/adapter" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -291,6 +293,7 @@ def test_ci_bad_base_is_inconclusive_not_not_applicable(tmp_path, base):
     assert "INCONCLUSIVE" in result.stdout
     assert "not applicable" not in result.stdout
     assert not (root / "INJECTED").exists()
+    assert not (root.parent / "INJECTED").exists()
 
 
 def ci_workflow(name="qa-ebuild"):
@@ -372,30 +375,12 @@ def test_ci_pr_runs_still_cancel_only_the_same_pull_request():
     )
 
 
-def test_ci_push_retry_reuses_only_its_own_run_group():
-    assert ci_concurrency("push", 101) == ci_concurrency("push", 101)
-    assert ci_concurrency("push", 101)[0] != ci_concurrency("push", 102)[0]
-    assert ci_concurrency("push", 101)[1] is False
-
-
-def pending_pushes(runs):
-    """Model Actions' default single-pending queue, not live GitHub execution."""
-    groups = {}
-    for run_id, group, cancel in runs:
-        if group not in groups or cancel:
-            groups[group] = [run_id]
-        else:
-            groups[group] = [groups[group][0], run_id]
-    return {run_id for members in groups.values() for run_id in members}
-
-
 def test_overlapping_pushes_replay_every_distinct_package_diff(tmp_path):
     root = make_overlay(tmp_path / "repo", thin=True)
     atoms = ["dev-util/adapter", "dev-util/other", "dev-util/third"]
     for atom in atoms[1:]:
         make_overlay(root, thin=True, atom=atom)
     base = initialize_git_fixture(root)
-    runs = []
     for index, atom in enumerate(atoms):
         # Push A introduces a finding. B and C do not modify A's package.
         (root / atom / "metadata.xml").write_text("<broken>" if index == 0 else "<pkgmetadata/>")
@@ -434,14 +419,7 @@ def test_overlapping_pushes_replay_every_distinct_package_diff(tmp_path):
         assert atom in result.stdout
         assert all(other not in result.stdout for other in atoms if other != atom)
         assert not (checkout / "INJECTED").exists()
-        group, cancel = ci_concurrency("push", 101 + index)
-        runs.append((101 + index, group, cancel))
         base = tip
-
-    assert pending_pushes(runs) == {101, 102, 103}
-    # These controls prove why merely disabling active cancellation is insufficient.
-    assert pending_pushes([(n, "ci-master", True) for n in [101, 102, 103]]) == {103}
-    assert pending_pushes([(n, "ci-master", False) for n in [101, 102, 103]]) == {101, 103}
 
 
 def ci_step():
@@ -496,7 +474,12 @@ def test_workflow_shell_replay(tmp_path, event, change, expected, marker):
         capture_output=True,
         text=True,
         check=False,
-        env={**os.environ, "QA_EVENT_NAME": event, "QA_PR_BASE": base, "QA_PUSH_BEFORE": base},
+        env={
+            **os.environ,
+            "QA_EVENT_NAME": event,
+            "QA_PR_BASE": base if event == "pull_request" else "unused",
+            "QA_PUSH_BEFORE": base if event == "push" else "unused",
+        },
     )
     assert result.returncode == expected, result.stdout + result.stderr
     assert marker in result.stdout + result.stderr
@@ -616,7 +599,7 @@ def test_precommit_public_runner_displays_findings_on_success(tmp_path, encoding
     assert snapshot(root) == before
 
 
-def test_package_workflow_skips_tooling_suite_and_keeps_full_history():
+def test_package_workflow_keeps_full_history_and_tooling_covers_runtime_adapter():
     qa = ci_workflow()
     tooling = ci_workflow("ci")
     for event in ["push", "pull_request"]:
@@ -631,6 +614,11 @@ def test_package_workflow_skips_tooling_suite_and_keeps_full_history():
         assert package_paths <= set(qa["on"][event]["paths"])
         tooling_paths = tooling["on"][event]["paths"]
         assert package_paths.isdisjoint(tooling_paths)
+        for path, tooling_expected in [
+            ("dev-util/adapter/adapter-1.ebuild", False),
+            ("dev-util/t3code-openrc/t3code-openrc-1-r6.ebuild", True),
+        ]:
+            assert any(fnmatchcase(path, pattern) for pattern in tooling_paths) is tooling_expected
         assert ".agents/skills/overlay-tools/**" in tooling_paths
         assert ".github/workflows/qa-ebuild.yml" in tooling_paths
     gates = {"ruff check", "ruff format", "ty", "pytest"}

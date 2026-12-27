@@ -21,14 +21,16 @@ from overlay_tools.core.git_utils import (
 
 class TestIsGitRepo:
     def test_returns_true_for_git_repo(self, tmp_path):
-        with patch("overlay_tools.core.git_utils.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0)
-            assert is_git_repo(tmp_path) is True
+        run(["git", "init", "-q", str(tmp_path)], check=True)
+        assert is_git_repo(tmp_path) is True
 
-    def test_returns_false_for_non_git_repo(self, tmp_path):
-        with patch("overlay_tools.core.git_utils.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=128)
-            assert is_git_repo(tmp_path) is False
+    def test_returns_false_for_non_git_repo(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+        assert is_git_repo(tmp_path) is False
+
+    def test_rejects_bare_repository(self, tmp_path):
+        run(["git", "init", "--bare", "-q"], cwd=tmp_path, check=True)
+        assert is_git_repo(tmp_path) is False
 
 
 class TestGitCurrentBranch:

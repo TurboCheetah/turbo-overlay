@@ -196,10 +196,18 @@ def test_no_source_adapter_passes_without_mutation(tmp_path, capsys):
 
 
 @pytest.mark.parametrize(
-    "damage",
-    ["aux", "missing-misc", "orphan-ebuild", "cache-missing", "cache-stale", "cache-orphan", "xml"],
+    "damage, expected",
+    [
+        ("aux", "Manifest SHA512 mismatch"),
+        ("missing-misc", "Missing MISC Manifest record"),
+        ("orphan-ebuild", "Missing EBUILD Manifest record"),
+        ("cache-missing", "Missing metadata cache"),
+        ("cache-stale", "Stale ebuild _md5_ cache fingerprint"),
+        ("cache-orphan", "Orphan metadata cache without an ebuild"),
+        ("xml", "Invalid XML"),
+    ],
 )
-def test_reports_local_damage(tmp_path, capsys, damage):
+def test_reports_local_damage(tmp_path, capsys, damage, expected):
     root = make_overlay(tmp_path)
     package = root / "dev-util/adapter"
     cache = root / "metadata/md5-cache/dev-util/adapter-1"
@@ -225,7 +233,7 @@ def test_reports_local_damage(tmp_path, capsys, damage):
     before = snapshot(root)
     status, report = run(root, capsys, "dev-util/adapter")
     assert status == 1
-    assert report["findings"]
+    assert any(item["message"].startswith(expected) for item in report["findings"])
     assert snapshot(root) == before
 
 
@@ -243,9 +251,10 @@ def test_reports_local_damage(tmp_path, capsys, damage):
 )
 def test_explicit_targets_map_to_one_package(tmp_path, capsys, target):
     root = make_overlay(tmp_path)
-    status, report = run(root, capsys, target, "dev-util/adapter")
-    assert status == 0
-    assert report["packages"] == ["dev-util/adapter"]
+    for targets in [(target,), (target, "dev-util/adapter")]:
+        status, report = run(root, capsys, *targets)
+        assert status == 0
+        assert report["packages"] == ["dev-util/adapter"]
 
 
 @pytest.mark.parametrize(
@@ -341,11 +350,15 @@ def test_changed_since_includes_commits_staged_unstaged_and_reports_untracked(tm
 
 
 @pytest.mark.parametrize("ref", ["missing-ref", "--output=/tmp/not-allowed"])
-def test_invalid_git_ref_does_not_select_packages(tmp_path, capsys, ref):
+def test_invalid_git_ref_does_not_select_packages(tmp_path, capsys, ref, monkeypatch):
     root = make_overlay(tmp_path)
-    status, report = run(root, capsys, "--changed-since", ref)
+    initialize_git_fixture(root)
+    monkeypatch.setenv("LC_ALL", "C")
+    status, report = run(root, capsys, f"--changed-since={ref}")
     assert status == 2
     assert report["examined_count"] == 0
+    expected = "Invalid Git base reference" if ref.startswith("-") else "Needed a single revision"
+    assert expected in report["findings"][0]["message"]
 
 
 @pytest.mark.parametrize("exit_status", [0, 1, 2, 127])

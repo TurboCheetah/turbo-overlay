@@ -565,6 +565,8 @@ def test_package_checks_are_opt_in_and_combine_with_explicit_assertions(runner, 
         files=[{"path": "usr/bin/tool", "mode": "0755"}],
     )
     assert result.returncode == 0, result.stderr
+    assert "OK: executable usr/bin/tool" in result.stdout
+    assert "OK: type usr/bin/tool" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -573,13 +575,13 @@ def test_package_checks_are_opt_in_and_combine_with_explicit_assertions(runner, 
         None,
         "{",
         '{"version":1,"packages":{}}',
-        '{"version":2,"packages":{}}',
-        '{"version":true,"packages":{}}',
-        '{"version":1,"packages":{},"command":"true"}',
+        '{"version":2,"packages":{"=dev-util/example-1":[{"kind":"exists","path":"x"}]}}',
+        '{"version":true,"packages":{"=dev-util/example-1":[{"kind":"exists","path":"x"}]}}',
+        '{"version":1,"packages":{"=dev-util/example-1":[{"kind":"exists","path":"x"}]},"command":"true"}',
         '{"version":1,"packages":{"dev-util/example":[{"kind":"exists","path":"x"}]}}',
         '{"version":1,"packages":{"=dev-util/example-1":[{"kind":"command","path":"x"}]}}',
         '{"version":1,"packages":{"=dev-util/example-1":[]}}',
-        '{"version":1,"version":1,"packages":{}}',
+        '{"version":1,"version":1,"packages":{"=dev-util/example-1":[{"kind":"exists","path":"x"}]}}',
         (
             '{"version":1,"packages":{"=dev-util/example-1":[{"kind":"exists","path":"x"}],'
             '"=dev-util/.bad-1":[{"kind":"exists","path":"x"}]}}'
@@ -714,6 +716,8 @@ def test_every_strong_cli_option_is_repeatable_and_checks_second_value(
     )
     assert result.returncode == 1
     assert "Assertion failed" in result.stderr and "missing" in result.stderr
+    path = "alias" if first.startswith("alias") else "tool"
+    assert f"OK: {flag.removeprefix('--expect-')} {path}" in result.stdout
 
 
 @pytest.mark.parametrize(

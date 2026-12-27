@@ -941,5 +941,4 @@ def test_r6_ebuild_pkg_prerm_glob_matches_dotted_and_dashed_pids(sandbox):
     assert f"({run_dir / 't3code.foo.pid'})" in result.stdout
     assert "rc-service t3code-foo stop" in result.stdout
     assert "rc-service t3code.foo stop" in result.stdout
-    assert "t3codex.pid" not in result.stdout
     assert "t3codex" not in result.stdout

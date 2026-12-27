@@ -8,7 +8,6 @@
       {"kind": "type", "path": "etc/conf.d/t3code", "type": "file"},
       {"kind": "mode", "path": "etc/conf.d/t3code", "mode": "0644"},
       {"kind": "type", "path": "usr/libexec/t3code-openrc", "type": "file"},
-      {"kind": "executable", "path": "usr/libexec/t3code-openrc"},
       {"kind": "mode", "path": "usr/libexec/t3code-openrc", "mode": "0755"},
       {"kind": "type", "path": "usr/share/doc/t3code-openrc-1-r4", "type": "directory"}
     ],
@@ -19,7 +18,6 @@
       {"kind": "type", "path": "etc/conf.d/t3code", "type": "file"},
       {"kind": "mode", "path": "etc/conf.d/t3code", "mode": "0644"},
       {"kind": "type", "path": "usr/libexec/t3code-openrc", "type": "file"},
-      {"kind": "executable", "path": "usr/libexec/t3code-openrc"},
       {"kind": "mode", "path": "usr/libexec/t3code-openrc", "mode": "0755"},
       {"kind": "type", "path": "usr/share/doc/t3code-openrc-1-r5", "type": "directory"}
     ],
@@ -30,7 +28,6 @@
       {"kind": "type", "path": "etc/conf.d/t3code", "type": "file"},
       {"kind": "mode", "path": "etc/conf.d/t3code", "mode": "0644"},
       {"kind": "type", "path": "usr/libexec/t3code-openrc", "type": "file"},
-      {"kind": "executable", "path": "usr/libexec/t3code-openrc"},
       {"kind": "mode", "path": "usr/libexec/t3code-openrc", "mode": "0755"},
       {"kind": "type", "path": "usr/share/doc/t3code-openrc-1-r6", "type": "directory"}
     ]

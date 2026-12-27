@@ -26,7 +26,7 @@ def is_git_repo(path: Path) -> bool:
             check=False,
             capture=True,
         )
-        return result.returncode == 0
+        return result.returncode == 0 and result.stdout.strip() == "true"
     except FileNotFoundError as e:
         raise ExternalToolMissingError(
             "git", "Install git: emerge dev-vcs/git / apt install git / brew install git"

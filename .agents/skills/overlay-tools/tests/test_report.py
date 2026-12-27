@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from overlay_tools.core.report import (
@@ -57,13 +59,17 @@ def _sample_packages() -> list[PackageStatus]:
 
 class TestSortPackages:
     def test_orders_by_status_then_atom(self):
-        sorted_packages = sort_packages(_sample_packages())
+        update, manual, current, error = _sample_packages()
+        other = replace(update, category="dev-util", name="ztool")
+        earlier = replace(update, name="achat")
 
-        assert [package.status for package in sorted_packages] == [
-            "update-available",
-            "manual-check",
-            "error",
-            "up-to-date",
+        assert sort_packages([update, manual, current, error, earlier, other]) == [
+            other,
+            earlier,
+            update,
+            manual,
+            error,
+            current,
         ]
 
 
