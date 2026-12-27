@@ -1,8 +1,16 @@
 import json
+from functools import partial
+from unittest.mock import patch
 
 import httpx
 
 from overlay_tools.core.github import GitHubClient, ReleaseInfo
+
+
+def github_client(handler):
+    client = partial(httpx.Client, transport=httpx.MockTransport(handler))
+    with patch.object(httpx, "Client", client):
+        return GitHubClient()
 
 
 class TestGitHubClient:
@@ -55,8 +63,7 @@ class TestGitHubClientChannelLookup:
                 ],
             )
 
-        client = GitHubClient()
-        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        client = github_client(handler)
         info = client._get_latest_release_for_channel("x/t3code", "nightly")
 
         assert info is not None
@@ -75,8 +82,7 @@ class TestGitHubClientChannelLookup:
                 ],
             )
 
-        client = GitHubClient()
-        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        client = github_client(handler)
         info = client._get_latest_release_for_channel("x/t3code", "nightly")
 
         assert info is not None
@@ -122,8 +128,7 @@ class TestGitHubClientChannelLookup:
                 ],
             )
 
-        client = GitHubClient()
-        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        client = github_client(handler)
         info = client._get_latest_release_for_channel("x/warp", "stable")
 
         assert info is not None
@@ -143,8 +148,7 @@ class TestGitHubClientChannelLookup:
                 ],
             )
 
-        client = GitHubClient()
-        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        client = github_client(handler)
         info = client._get_latest_release_for_channel("x/t3code", "nightly")
 
         assert info is None
@@ -240,8 +244,7 @@ class TestGitHubClientLatestTag:
                 json=[{"name": "v1.9.0"}, {"name": "v1.10.0"}, {"name": "v1.2.0"}],
             )
 
-        client = GitHubClient()
-        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        client = github_client(handler)
         info = client.get_latest_tag("foo/bar")
 
         assert info is not None
@@ -267,8 +270,7 @@ class TestGitHubClientLatestTag:
                 json=[{"name": "latest"}, {"name": "v1.10.0"}, {"name": "stable"}],
             )
 
-        client = GitHubClient()
-        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        client = github_client(handler)
         info = client.get_latest_tag("foo/bar")
 
         assert len(pages_seen) == 2
@@ -283,8 +285,7 @@ class TestGitHubClientLatestTag:
                 json=[{"name": "v1.10.0+build.42"}, {"name": "v1.10.0"}, {"name": "v1.9.0"}],
             )
 
-        client = GitHubClient()
-        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        client = github_client(handler)
         info = client.get_latest_tag("foo/bar")
 
         assert info is not None

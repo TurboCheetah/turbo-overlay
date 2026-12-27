@@ -14,6 +14,7 @@ from tests.test_qa_ebuild_cli import (
     assert_launcher_import_isolation,
     external_tool_spies,
     git,
+    initialize_git_fixture,
     make_overlay,
     option_prefixes,
     public_launcher,
@@ -22,6 +23,21 @@ from tests.test_qa_ebuild_cli import (
 
 TOOLS = Path(__file__).resolve().parents[1]
 LAUNCHER = TOOLS / "bin/qa-ebuild-check"
+
+
+def invoke_missing(tmp_path, root, *args):
+    launcher = tmp_path / "tools/bin/qa-ebuild-check"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_bytes(LAUNCHER.read_bytes())
+    launcher.chmod(0o755)
+    result = subprocess.run(
+        [str(launcher), "--overlay-path", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert not (tmp_path / "tools/.venv").exists()
+    return result
 
 
 def invoke(root: Path, *args: str, env=None):
@@ -93,20 +109,7 @@ def test_controller_informational_values_cannot_override_ci_failure(
     tmp_path, arguments, provisioned
 ):
     root = make_overlay(tmp_path / "repo", thin=True)
-    if provisioned:
-        result = invoke(root, *arguments)
-    else:
-        launcher = tmp_path / "tools/bin/qa-ebuild-check"
-        launcher.parent.mkdir(parents=True)
-        launcher.write_bytes(LAUNCHER.read_bytes())
-        launcher.chmod(0o755)
-        result = subprocess.run(
-            [str(launcher), "--overlay-path", str(root), *arguments],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert not (tmp_path / "tools/.venv").exists()
+    result = invoke(root, *arguments) if provisioned else invoke_missing(tmp_path, root, *arguments)
     output = result.stdout + result.stderr
     assert result.returncode == 2, output
     assert "INCONCLUSIVE" in output
@@ -138,20 +141,7 @@ def test_controller_real_informational_flag_keeps_honest_zero_exit(
     tmp_path, provisioned, arguments
 ):
     root = make_overlay(tmp_path / "repo", thin=True)
-    if provisioned:
-        result = invoke(root, *arguments)
-    else:
-        launcher = tmp_path / "tools/bin/qa-ebuild-check"
-        launcher.parent.mkdir(parents=True)
-        launcher.write_bytes(LAUNCHER.read_bytes())
-        launcher.chmod(0o755)
-        result = subprocess.run(
-            [str(launcher), "--overlay-path", str(root), *arguments],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert not (tmp_path / "tools/.venv").exists()
+    result = invoke(root, *arguments) if provisioned else invoke_missing(tmp_path, root, *arguments)
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     assert "INCONCLUSIVE" in output
@@ -227,31 +217,17 @@ def test_hook_empty_unrelated_or_invalid_inputs_never_report_package_pass(tmp_pa
 
 @pytest.mark.parametrize("informational, expected", [(True, 0), (False, 2)])
 def test_missing_adapter_environment_is_not_a_pass(tmp_path, informational, expected):
-    launcher = tmp_path / "tools/bin/qa-ebuild-check"
-    launcher.parent.mkdir(parents=True)
-    launcher.write_bytes(LAUNCHER.read_bytes())
-    launcher.chmod(0o755)
-    args = [str(launcher), "--overlay-path", str(tmp_path)]
-    if informational:
-        args.append("--informational")
-    result = subprocess.run(args, capture_output=True, text=True, check=False)
+    flags = ["--informational"] if informational else []
+    result = invoke_missing(tmp_path, tmp_path, *flags)
     assert result.returncode == expected
     assert "INCONCLUSIVE" in result.stderr
-    assert not (tmp_path / "tools/.venv").exists()
-
-
-def initialize(root):
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
-    return git(root, "rev-parse", "HEAD")
 
 
 def test_changed_misc_file_is_checked_by_hook_and_ci(tmp_path):
     root = make_overlay(tmp_path / "repo")
     path = "dev-util/adapter/REPIN.md"
     (root / path).write_text("notes")
-    base = initialize(root)
+    base = initialize_git_fixture(root)
     (root / path).write_text("edited")
     for args, expected in [(("--informational", path), 0), (("--changed-since", base), 1)]:
         result = invoke(root, *args)
@@ -263,7 +239,7 @@ def test_changed_misc_file_is_checked_by_hook_and_ci(tmp_path):
 @pytest.mark.parametrize("leftover", ["package", "cache", "none"])
 def test_ci_last_ebuild_removal_requires_complete_cleanup(tmp_path, leftover):
     root = make_overlay(tmp_path / "repo")
-    base = initialize(root)
+    base = initialize_git_fixture(root)
     if leftover == "package":
         (root / "dev-util/adapter/adapter-1.ebuild").unlink()
     else:
@@ -282,7 +258,7 @@ def test_ci_last_ebuild_removal_requires_complete_cleanup(tmp_path, leftover):
 
 def test_ci_tooling_only_is_explicitly_not_applicable(tmp_path):
     root = make_overlay(tmp_path / "repo", thin=True)
-    base = initialize(root)
+    base = initialize_git_fixture(root)
     (root / "README.md").write_text("tooling only\n")
     git(root, "add", "README.md")
     result = invoke(root, "--changed-since", base)
@@ -296,7 +272,7 @@ def test_ci_checks_only_changed_package_and_keeps_authoritative_exit(tmp_path, d
     root = make_overlay(tmp_path / "repo", thin=True)
     make_overlay(root, thin=True, atom="dev-util/other")
     (root / "dev-util/other/metadata.xml").write_text("<broken>")
-    base = initialize(root)
+    base = initialize_git_fixture(root)
     (root / "dev-util/adapter/metadata.xml").write_text("<broken>" if damage else "<pkgmetadata/>")
     before = snapshot(root)
     result = invoke(root, "--changed-since", base)
@@ -309,7 +285,7 @@ def test_ci_checks_only_changed_package_and_keeps_authoritative_exit(tmp_path, d
 @pytest.mark.parametrize("base", ["missing-base", "--bad", "$(touch INJECTED)"])
 def test_ci_bad_base_is_inconclusive_not_not_applicable(tmp_path, base):
     root = make_overlay(tmp_path / "repo", thin=True)
-    initialize(root)
+    initialize_git_fixture(root)
     result = invoke(root, "--changed-since", base)
     assert result.returncode == 2
     assert "INCONCLUSIVE" in result.stdout
@@ -418,7 +394,7 @@ def test_overlapping_pushes_replay_every_distinct_package_diff(tmp_path):
     atoms = ["dev-util/adapter", "dev-util/other", "dev-util/third"]
     for atom in atoms[1:]:
         make_overlay(root, thin=True, atom=atom)
-    base = initialize(root)
+    base = initialize_git_fixture(root)
     runs = []
     for index, atom in enumerate(atoms):
         # Push A introduces a finding. B and C do not modify A's package.
@@ -495,7 +471,7 @@ def ci_step():
 )
 def test_workflow_shell_replay(tmp_path, event, change, expected, marker):
     root = make_overlay(tmp_path / "repo", thin=True)
-    base = initialize(root)
+    base = initialize_git_fixture(root)
     if change in {"findings", "initial-findings"}:
         (root / "dev-util/adapter/metadata.xml").write_text("<broken>")
     elif change == "package":
@@ -530,7 +506,7 @@ def test_workflow_shell_replay(tmp_path, event, change, expected, marker):
 @pytest.mark.parametrize("missing", ["launcher", "venv", "git", "bash"])
 def test_workflow_never_hides_missing_tools(tmp_path, missing):
     root = make_overlay(tmp_path / "repo", thin=True)
-    base = initialize(root)
+    base = initialize_git_fixture(root)
     (root / "dev-util/adapter/metadata.xml").write_text("<pkgmetadata/>")
     tools = root / ".agents/skills/overlay-tools"
     (tools / "bin").mkdir(parents=True)
@@ -595,7 +571,7 @@ def test_precommit_filter_is_exact(path, matches):
 @pytest.mark.parametrize("encoding", [None, "nonexistent", "UTF-32", "UTF-16"])
 def test_precommit_public_runner_displays_findings_on_success(tmp_path, encoding):
     root = make_overlay(tmp_path / "repo", thin=True)
-    initialize(root)
+    initialize_git_fixture(root)
     source = root / ".agents/skills/overlay-tools"
     source.parent.mkdir(parents=True)
     launcher = public_launcher(tmp_path, "qa-ebuild-check")
@@ -678,7 +654,7 @@ def test_package_workflow_skips_tooling_suite_and_keeps_full_history():
 
 def test_ci_added_orphan_cache_fails_and_removed_orphan_is_skipped(tmp_path):
     root = make_overlay(tmp_path / "repo")
-    base = initialize(root)
+    base = initialize_git_fixture(root)
     path = "metadata/md5-cache/dev-util/typo-1"
     (root / path).touch()
     git(root, "add", path)

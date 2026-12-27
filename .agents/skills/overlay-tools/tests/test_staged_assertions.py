@@ -120,6 +120,33 @@ def test_runner_rejects_mixed_json_assertions_before_portage(runner, tmp_path, s
     assert not (tmp_path / "build").exists()
 
 
+def write_registry_with_sibling(tmp_path, atom):
+    metadata = tmp_path / "overlay/metadata"
+    metadata.mkdir()
+    checks = [{"kind": "exists", "path": "x"}]
+    (metadata / "test-assertions.json").write_text(
+        json.dumps({"version": 1, "packages": {"=dev-util/example-1": checks, atom: checks}})
+    )
+
+
+def run_helper(tmp_path, action, *args):
+    image = tmp_path / "image"
+    image.mkdir()
+    return subprocess.run(
+        [
+            "python3",
+            str(test_ebuild.TOOLS_ROOT / "src/overlay_tools/core/staged_assertions.py"),
+            action,
+            "--image",
+            str(image),
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
 @pytest.mark.parametrize("action", ["validate", "check"])
 @pytest.mark.parametrize(
     "json_arguments",
@@ -130,21 +157,7 @@ def test_runner_rejects_mixed_json_assertions_before_portage(runner, tmp_path, s
     ],
 )
 def test_helper_rejects_repeated_json_inputs(tmp_path, action, json_arguments):
-    image = tmp_path / "image"
-    image.mkdir()
-    result = subprocess.run(
-        [
-            "python3",
-            str(test_ebuild.TOOLS_ROOT / "src/overlay_tools/core/staged_assertions.py"),
-            action,
-            "--image",
-            str(image),
-            *json_arguments,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_helper(tmp_path, action, *json_arguments)
     assert result.returncode == 2, result.stdout
     assert "--assertions-json may be supplied only once" in result.stderr
     assert not result.stdout
@@ -157,24 +170,7 @@ def test_helper_rejects_repeated_json_inputs(tmp_path, action, json_arguments):
     [["missing"], ["--expect-mode", "0644:missing"], ["--package-checks"], ["--unknown"]],
 )
 def test_helper_rejects_json_with_assertion_specs(tmp_path, action, separator, specs):
-    image = tmp_path / "image"
-    image.mkdir()
-    result = subprocess.run(
-        [
-            "python3",
-            str(test_ebuild.TOOLS_ROOT / "src/overlay_tools/core/staged_assertions.py"),
-            action,
-            "--image",
-            str(image),
-            "--assertions-json",
-            "[]",
-            *separator,
-            *specs,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_helper(tmp_path, action, "--assertions-json", "[]", *separator, *specs)
     assert result.returncode == 2, result.stderr
     assert "cannot combine --assertions-json" in result.stderr
     assert result.stdout == ""
@@ -349,9 +345,8 @@ def test_malformed_specs_fail_before_portage_or_config_writes(runner, tmp_path, 
     assert not (tmp_path / "config/etc/portage/repos.conf").exists()
 
 
-def test_host_cli_transports_validated_assertions_as_json_with_readonly_helper(
-    runner, tmp_path, monkeypatch
-):
+@pytest.fixture
+def docker_calls(monkeypatch):
     calls = []
 
     def docker(cmd, **kwargs):
@@ -360,6 +355,12 @@ def test_host_cli_transports_validated_assertions_as_json_with_readonly_helper(
 
     monkeypatch.setattr(test_ebuild, "require_tool", lambda *a: Path("/usr/bin/docker"))
     monkeypatch.setattr(test_ebuild, "run", docker)
+    return calls
+
+
+def test_host_cli_transports_validated_assertions_as_json_with_readonly_helper(
+    runner, tmp_path, docker_calls
+):
     assert (
         test_ebuild.main(
             [
@@ -382,7 +383,7 @@ def test_host_cli_transports_validated_assertions_as_json_with_readonly_helper(
         )
         == 0
     )
-    cmd = calls[-1]
+    cmd = docker_calls[-1]
     helper_mount = next(arg for arg in cmd if "dst=/usr/local/bin/staged-assertions.py" in arg)
     assert helper_mount.endswith(",readonly")
     specs = cmd[cmd.index(EBUILD) + 1 :]
@@ -465,16 +466,8 @@ def test_strong_checks_follow_parent_links_inside_image_but_legacy_does_not(runn
 @pytest.mark.parametrize("name", ["--expect-mode", "--package-checks", "--assertions-json", "--"])
 @pytest.mark.parametrize("strong", [False, True])
 def test_legacy_expect_preserves_path_names_that_look_like_new_options(
-    runner, tmp_path, monkeypatch, name, strong
+    runner, tmp_path, docker_calls, name, strong
 ):
-    calls = []
-
-    def docker(cmd, **kwargs):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(test_ebuild, "require_tool", lambda *a: Path("/usr/bin/docker"))
-    monkeypatch.setattr(test_ebuild, "run", docker)
     assert (
         test_ebuild.main(
             [
@@ -487,7 +480,7 @@ def test_legacy_expect_preserves_path_names_that_look_like_new_options(
         )
         == 0
     )
-    cmd = calls[-1]
+    cmd = docker_calls[-1]
     specs = cmd[cmd.index(EBUILD) + 1 :]
     assert specs[:2] == ["--", "--assertions-json"]
     helper_mount = next(arg for arg in cmd if "dst=/usr/local/bin/staged-assertions.py" in arg)
@@ -646,12 +639,7 @@ def test_bad_or_missing_package_registry_fails_before_side_effects(runner, tmp_p
 def test_invalid_unrelated_registry_atom_fails_before_any_portage_side_effect(
     runner, tmp_path, atom
 ):
-    metadata = tmp_path / "overlay/metadata"
-    metadata.mkdir()
-    checks = [{"kind": "exists", "path": "x"}]
-    (metadata / "test-assertions.json").write_text(
-        json.dumps({"version": 1, "packages": {"=dev-util/example-1": checks, atom: checks}})
-    )
+    write_registry_with_sibling(tmp_path, atom)
     config = tmp_path / "config"
 
     def config_state():
@@ -689,12 +677,7 @@ def test_invalid_unrelated_registry_atom_fails_before_any_portage_side_effect(
     ],
 )
 def test_valid_unrelated_registry_atoms_preserve_pms_names_and_versions(runner, tmp_path, atom):
-    metadata = tmp_path / "overlay/metadata"
-    metadata.mkdir()
-    checks = [{"kind": "exists", "path": "x"}]
-    (metadata / "test-assertions.json").write_text(
-        json.dumps({"version": 1, "packages": {"=dev-util/example-1": checks, atom: checks}})
-    )
+    write_registry_with_sibling(tmp_path, atom)
     result = runner("--", "--package-checks", files=[{"path": "x"}])
     assert result.returncode == 0, result.stderr
     assert "OK: exists x" in result.stdout
@@ -713,23 +696,15 @@ def test_valid_unrelated_registry_atoms_preserve_pms_names_and_versions(runner, 
     ],
 )
 def test_every_strong_cli_option_is_repeatable_and_checks_second_value(
-    runner, tmp_path, monkeypatch, flag, first, second
+    runner, tmp_path, docker_calls, flag, first, second
 ):
-    calls = []
-
-    def docker(cmd, **kwargs):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(test_ebuild, "require_tool", lambda *a: Path("/usr/bin/docker"))
-    monkeypatch.setattr(test_ebuild, "run", docker)
     assert (
         test_ebuild.main(
             [EBUILD, "--overlay-path", str(tmp_path / "overlay"), flag, first, flag, second]
         )
         == 0
     )
-    cmd = calls[-1]
+    cmd = docker_calls[-1]
     result = runner(
         *cmd[cmd.index(EBUILD) + 1 :],
         files=[
@@ -785,7 +760,7 @@ def test_host_package_checks_validate_before_docker(runner, tmp_path, monkeypatc
     assert calls == []
 
 
-def test_host_package_checks_are_expanded_and_combined(runner, tmp_path, monkeypatch):
+def test_host_package_checks_are_expanded_and_combined(runner, tmp_path, docker_calls):
     metadata = tmp_path / "overlay/metadata"
     metadata.mkdir()
     (metadata / "test-assertions.json").write_text(
@@ -798,14 +773,6 @@ def test_host_package_checks_are_expanded_and_combined(runner, tmp_path, monkeyp
             }
         )
     )
-    calls = []
-
-    def docker(cmd, **kwargs):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(test_ebuild, "require_tool", lambda *a: Path("/usr/bin/docker"))
-    monkeypatch.setattr(test_ebuild, "run", docker)
     assert (
         test_ebuild.main(
             [
@@ -819,7 +786,7 @@ def test_host_package_checks_are_expanded_and_combined(runner, tmp_path, monkeyp
         )
         == 0
     )
-    cmd = calls[-1]
+    cmd = docker_calls[-1]
     specs = cmd[cmd.index(EBUILD) + 1 :]
     assert specs[:2] == ["--", "--assertions-json"]
     assert json.loads(specs[2]) == [

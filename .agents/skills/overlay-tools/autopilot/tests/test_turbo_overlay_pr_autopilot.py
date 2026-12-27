@@ -701,9 +701,16 @@ class MergeGateTests(unittest.TestCase):
         self.assertTrue(any("head changed" in r for r in reasons))
 
 
+def run_webhook(payload):
+    path = ROOT / "turbo_overlay_pr_autopilot_filter.py"
+    result = subprocess.run(
+        [sys.executable, str(path)], input=payload, capture_output=True, text=True, check=True
+    )
+    return json.loads(result.stdout)
+
+
 class WebhookFilterTests(unittest.TestCase):
     def test_only_expected_pr_events_reach_job(self):
-        path = ROOT / "turbo_overlay_pr_autopilot_filter.py"
         for action, repo, number, expected in (
             ("opened", gate.REPO, 102, {"repo": gate.REPO, "number": 102, "action": "opened"}),
             ("reopened", gate.REPO, 102, {"repo": gate.REPO, "number": 102, "action": "reopened"}),
@@ -725,57 +732,62 @@ class WebhookFilterTests(unittest.TestCase):
                 "repository": {"full_name": repo},
                 "pull_request": {"number": number},
             }
-            result = subprocess.run(
-                [sys.executable, str(path)],
-                input=json.dumps(event),
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            output = json.loads(result.stdout)
+            output = run_webhook(json.dumps(event))
             if expected is None:
                 self.assertTrue(output.get("__hermes_ignore__", False), (action, repo, number))
             else:
                 self.assertEqual(output, expected, (action, repo, number))
 
     def test_malformed_payload_fails_closed(self):
-        path = ROOT / "turbo_overlay_pr_autopilot_filter.py"
         for bad in ("", "not json", "[]", '"x"', "null"):
-            result = subprocess.run(
-                [sys.executable, str(path)],
-                input=bad,
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            output = json.loads(result.stdout)
+            output = run_webhook(bad)
             self.assertTrue(output.get("__hermes_ignore__", False), bad)
 
     def test_non_string_action_fails_closed(self):
-        path = ROOT / "turbo_overlay_pr_autopilot_filter.py"
         for action in (["edited"], {"nested": True}, 7):
             event = {
                 "action": action,
                 "repository": {"full_name": gate.REPO},
                 "pull_request": {"number": 102},
             }
-            result = subprocess.run(
-                [sys.executable, str(path)],
-                input=json.dumps(event),
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            output = json.loads(result.stdout)
+            output = run_webhook(json.dumps(event))
             self.assertTrue(output.get("__hermes_ignore__", False), action)
+
+
+class Config:
+    def read_text(self):
+        return '{"created_after_pr":101}'
+
+
+def monitor_pr(number):
+    return {
+        "number": number,
+        "headRefOid": SHA,
+        "baseRefName": "master",
+        "author": {"login": "TurboCheetah"},
+        "isDraft": False,
+        "statusCheckRollup": [],
+        "latestReviews": [],
+    }
+
+
+def empty_threads():
+    return {
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "reviewThreads": {
+                        "nodes": [],
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    }
+                }
+            }
+        }
+    }
 
 
 class MonitorTests(unittest.TestCase):
     def test_snapshot_tracks_cubic_feedback_but_ignores_retired_bot_feedback(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
         feedback = {"cubic": "Cubic findings", "retired": "old findings"}
 
         def fake_gh(*args, **_):
@@ -841,10 +853,6 @@ class MonitorTests(unittest.TestCase):
             self.assertNotEqual(first, monitor.snapshot())
 
     def test_new_pr_snapshot_is_stable_and_does_not_include_raw_bot_text(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
         pr = {
             "number": 102,
             "headRefOid": SHA,
@@ -905,21 +913,6 @@ class MonitorTests(unittest.TestCase):
         )
 
     def test_oversized_pr_is_flagged_without_failing_other_prs(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        def pr(number):
-            return {
-                "number": number,
-                "headRefOid": SHA,
-                "baseRefName": "master",
-                "author": {"login": "TurboCheetah"},
-                "isDraft": False,
-                "statusCheckRollup": [],
-                "latestReviews": [],
-            }
-
         def threads(has_next):
             return {
                 "data": {
@@ -941,7 +934,7 @@ class MonitorTests(unittest.TestCase):
             if args[1].endswith("/comments"):
                 return [[]]
             if args[0] == "pr":
-                return [pr(102), pr(103)]
+                return [monitor_pr(102), monitor_pr(103)]
             # PR 102's thread list never ends (hits the cap); PR 103 has one page.
             return threads("number=102" in args)
 
@@ -956,19 +949,7 @@ class MonitorTests(unittest.TestCase):
         )
 
     def test_thread_pagination_accumulates_all_pages(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        pr = {
-            "number": 102,
-            "headRefOid": SHA,
-            "baseRefName": "master",
-            "author": {"login": "TurboCheetah"},
-            "isDraft": False,
-            "statusCheckRollup": [],
-            "latestReviews": [],
-        }
+        pr = monitor_pr(102)
         first_page = {
             "data": {
                 "repository": {
@@ -1022,19 +1003,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(out["threads_digest"], expected)
 
     def test_thread_page_cap_flags_truncation(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        pr = {
-            "number": 102,
-            "headRefOid": SHA,
-            "baseRefName": "master",
-            "author": {"login": "TurboCheetah"},
-            "isDraft": False,
-            "statusCheckRollup": [],
-            "latestReviews": [],
-        }
+        pr = monitor_pr(102)
         endless = {
             "data": {
                 "repository": {
@@ -1073,37 +1042,14 @@ class MonitorTests(unittest.TestCase):
         fetched.assert_not_called()
 
     def test_deadline_exhaustion_is_a_per_pr_error_not_a_blank_sweep(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        pr = {
-            "number": 102,
-            "headRefOid": SHA,
-            "baseRefName": "master",
-            "author": {"login": "TurboCheetah"},
-            "isDraft": False,
-            "statusCheckRollup": [],
-            "latestReviews": [],
-        }
+        pr = monitor_pr(102)
 
         def fake_gh(*args, **_):
             if args[0] == "pr":
                 return [pr]
             if args[1].endswith("/comments"):
                 return [[]]
-            return {
-                "data": {
-                    "repository": {
-                        "pullRequest": {
-                            "reviewThreads": {
-                                "nodes": [],
-                                "pageInfo": {"hasNextPage": False, "endCursor": None},
-                            }
-                        }
-                    }
-                }
-            }
+            return empty_threads()
 
         with (
             patch.object(monitor, "CONFIG", Config()),
@@ -1116,26 +1062,11 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(out["prs"][0]["number"], 102)
 
     def test_oversized_pr_fails_alone_within_its_own_budget(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        def pr(number):
-            return {
-                "number": number,
-                "headRefOid": SHA,
-                "baseRefName": "master",
-                "author": {"login": "TurboCheetah"},
-                "isDraft": False,
-                "statusCheckRollup": [],
-                "latestReviews": [],
-            }
-
         clock = [0.0]
 
         def fake_gh(*args, **_):
             if args[0] == "pr":
-                return [pr(102), pr(103), pr(104)]
+                return [monitor_pr(102), monitor_pr(103), monitor_pr(104)]
             if args[1].endswith("/comments"):
                 return [[]]
             slow = "number=103" in args
@@ -1168,43 +1099,17 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn("error", prs[2])
 
     def test_exhausted_sweep_leaves_oldest_prs_unsnapshotted(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        def pr(number):
-            return {
-                "number": number,
-                "headRefOid": SHA,
-                "baseRefName": "master",
-                "author": {"login": "TurboCheetah"},
-                "isDraft": False,
-                "statusCheckRollup": [],
-                "latestReviews": [],
-            }
-
         clock = [0.0]
         comment_fetches = []
 
         def fake_gh(*args, **_):
             if args[0] == "pr":
-                return [pr(102), pr(103)]
+                return [monitor_pr(102), monitor_pr(103)]
             if args[1].endswith("/comments"):
                 comment_fetches.append(int(args[1].split("/")[-2]))
                 return [[]]
             clock[0] += 50  # every thread page is slow
-            return {
-                "data": {
-                    "repository": {
-                        "pullRequest": {
-                            "reviewThreads": {
-                                "nodes": [],
-                                "pageInfo": {"hasNextPage": False, "endCursor": None},
-                            }
-                        }
-                    }
-                }
-            }
+            return empty_threads()
 
         with (
             patch.object(monitor, "CONFIG", Config()),
@@ -1254,31 +1159,8 @@ class MonitorTests(unittest.TestCase):
         fetched.assert_not_called()
 
     def test_bot_comments_span_every_page_and_ignore_order(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        pr = {
-            "number": 102,
-            "headRefOid": SHA,
-            "baseRefName": "master",
-            "author": {"login": "TurboCheetah"},
-            "isDraft": False,
-            "statusCheckRollup": [],
-            "latestReviews": [],
-        }
-        threads = {
-            "data": {
-                "repository": {
-                    "pullRequest": {
-                        "reviewThreads": {
-                            "nodes": [],
-                            "pageInfo": {"hasNextPage": False, "endCursor": None},
-                        }
-                    }
-                }
-            }
-        }
+        pr = monitor_pr(102)
+        threads = empty_threads()
         human = [{"user": {"login": "someone"}, "body": "hi"}] * 100
         late_bot = {"user": {"login": "cubic-dev-ai[bot]"}, "body": "comment 101"}
         early_bot = {"user": {"login": "cubic-dev-ai"}, "body": "summary"}
@@ -1302,19 +1184,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(comments, run([[late_bot], [early_bot]]))
 
     def test_thread_comment_edit_changes_threads_digest(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        pr = {
-            "number": 102,
-            "headRefOid": SHA,
-            "baseRefName": "master",
-            "author": {"login": "TurboCheetah"},
-            "isDraft": False,
-            "statusCheckRollup": [],
-            "latestReviews": [],
-        }
+        pr = monitor_pr(102)
 
         def threads(comment_body):
             return {
@@ -1362,19 +1232,7 @@ class MonitorTests(unittest.TestCase):
         # A thread can exceed the 100-comment page the thread-list query
         # fetches; an edit on a later comment page must still be reflected
         # in the fingerprint so the sweep reconciles it.
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        pr = {
-            "number": 102,
-            "headRefOid": SHA,
-            "baseRefName": "master",
-            "author": {"login": "TurboCheetah"},
-            "isDraft": False,
-            "statusCheckRollup": [],
-            "latestReviews": [],
-        }
+        pr = monitor_pr(102)
 
         def threads(first_page_body):
             return {
@@ -1434,40 +1292,14 @@ class MonitorTests(unittest.TestCase):
         self.assertNotEqual(first, second)
 
     def test_per_pr_fetch_failure_does_not_blank_snapshot(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        def pr(number):
-            return {
-                "number": number,
-                "headRefOid": SHA,
-                "baseRefName": "master",
-                "author": {"login": "TurboCheetah"},
-                "isDraft": False,
-                "statusCheckRollup": [],
-                "latestReviews": [],
-            }
-
         def fake_gh(*args, **_):
             if args[0] == "pr":
-                return [pr(102), pr(103)]
+                return [monitor_pr(102), monitor_pr(103)]
             if args[1].endswith("/comments"):
                 return [[]]
             if "number=103" in args:
                 raise subprocess.SubprocessError("throttled")
-            return {
-                "data": {
-                    "repository": {
-                        "pullRequest": {
-                            "reviewThreads": {
-                                "nodes": [],
-                                "pageInfo": {"hasNextPage": False, "endCursor": None},
-                            }
-                        }
-                    }
-                }
-            }
+            return empty_threads()
 
         with (
             patch.object(monitor, "CONFIG", Config()),
@@ -1482,10 +1314,6 @@ class MonitorTests(unittest.TestCase):
     def test_none_status_check_rollup_and_latest_reviews_snapshot_cleanly(self):
         # `gh pr list --json` can return null for these fields; the snapshot
         # must treat them as empty instead of degrading to a per-PR error.
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
         pr = {
             "number": 102,
             "headRefOid": SHA,
@@ -1501,18 +1329,7 @@ class MonitorTests(unittest.TestCase):
                 return [pr]
             if args[1].endswith("/comments"):
                 return [[]]
-            return {
-                "data": {
-                    "repository": {
-                        "pullRequest": {
-                            "reviewThreads": {
-                                "nodes": [],
-                                "pageInfo": {"hasNextPage": False, "endCursor": None},
-                            }
-                        }
-                    }
-                }
-            }
+            return empty_threads()
 
         with (
             patch.object(monitor, "CONFIG", Config()),
@@ -1524,21 +1341,6 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(out["bot_reviews"], [])
 
     def test_pr_list_beyond_one_page_single_request(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        def pr(number):
-            return {
-                "number": number,
-                "headRefOid": SHA,
-                "baseRefName": "master",
-                "author": {"login": "TurboCheetah"},
-                "isDraft": False,
-                "statusCheckRollup": [],
-                "latestReviews": [],
-            }
-
         calls = {"list": 0}
 
         def fake_gh(*args, **_):
@@ -1548,21 +1350,10 @@ class MonitorTests(unittest.TestCase):
                 # (gh paginates internally). GitHub lists open PRs
                 # newest-first, so the response holds the highest numbers
                 # followed by older, lower-numbered PRs below the cutoff.
-                return [pr(102 - i) for i in range(150)]
+                return [monitor_pr(102 - i) for i in range(150)]
             if args[1].endswith("/comments"):
                 return [[]]
-            return {
-                "data": {
-                    "repository": {
-                        "pullRequest": {
-                            "reviewThreads": {
-                                "nodes": [],
-                                "pageInfo": {"hasNextPage": False, "endCursor": None},
-                            }
-                        }
-                    }
-                }
-            }
+            return empty_threads()
 
         with (
             patch.object(monitor, "CONFIG", Config()),
@@ -1575,26 +1366,11 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual([p["number"] for p in prs], [102])
 
     def test_pr_list_safety_cap_raises(self):
-        class Config:
-            def read_text(self):
-                return '{"created_after_pr":101}'
-
-        def pr(number):
-            return {
-                "number": number,
-                "headRefOid": SHA,
-                "baseRefName": "master",
-                "author": {"login": "TurboCheetah"},
-                "isDraft": False,
-                "statusCheckRollup": [],
-                "latestReviews": [],
-            }
-
         def fake_gh(*args, **_):
             if args[0] == "pr":
                 # A repo with more open PRs than the cap would be truncated
                 # silently by the API; the monitor must fail loudly instead.
-                return [pr(10000 - i) for i in range(monitor.MAX_PR_PAGES * 100)]
+                return [monitor_pr(10000 - i) for i in range(monitor.MAX_PR_PAGES * 100)]
             raise AssertionError(args)
 
         with (

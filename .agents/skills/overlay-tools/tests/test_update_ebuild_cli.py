@@ -119,8 +119,9 @@ class TestRetentionPolicy:
 
 
 class TestBuildUpdatePlan:
-    def test_commit_message_and_drop_selection_follow_policy(self, tmp_path: Path):
-        context = UpdateContext(
+    @pytest.fixture
+    def context(self, tmp_path: Path):
+        return UpdateContext(
             category="media-video",
             name="hayase-bin",
             pkg_path=tmp_path,
@@ -138,31 +139,14 @@ class TestBuildUpdatePlan:
             original_branch=None,
         )
 
+    def test_commit_message_and_drop_selection_follow_policy(self, context):
         plan = build_update_plan(context, "6.4.57", keep_old=False)
 
         assert plan.drop_ebuild is not None
         assert [ebuild.pv for ebuild in plan.drop_ebuilds] == ["6.4.53", "6.4.54"]
         assert plan.commit_message == "media-video/hayase-bin: add 6.4.57, drop 6.4.53, 6.4.54"
 
-    def test_keep_old_disables_drop(self, tmp_path: Path):
-        context = UpdateContext(
-            category="media-video",
-            name="hayase-bin",
-            pkg_path=tmp_path,
-            repo_root=tmp_path,
-            is_git=False,
-            latest=EbuildName("hayase-bin", "6.4.56", tmp_path / "hayase-bin-6.4.56.ebuild"),
-            ebuilds=[
-                EbuildName("hayase-bin", "6.4.53", tmp_path / "hayase-bin-6.4.53.ebuild"),
-                EbuildName("hayase-bin", "6.4.54", tmp_path / "hayase-bin-6.4.54.ebuild"),
-                EbuildName("hayase-bin", "6.4.55", tmp_path / "hayase-bin-6.4.55.ebuild"),
-                EbuildName("hayase-bin", "6.4.56", tmp_path / "hayase-bin-6.4.56.ebuild"),
-            ],
-            base_branch="master",
-            feature_branch="update/media-video-hayase-bin",
-            original_branch=None,
-        )
-
+    def test_keep_old_disables_drop(self, context):
         plan = build_update_plan(context, "6.4.57", keep_old=True)
 
         assert plan.drop_ebuild is None
@@ -248,6 +232,15 @@ def test_new_pr_is_labeled_and_label_failure_is_not_fatal(
     assert ("Could not add label" in capsys.readouterr().err) is label_fails
 
 
+def git_for(checkout: Path):
+    def git(*args: str) -> str:
+        return run(
+            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    return git
+
+
 def make_pr_repo(tmp_path: Path) -> tuple[Path, Path]:
     """Create a real git repo on master with cat/pkg 1.0.0-1.2.0 committed."""
     checkout = tmp_path / "overlay"
@@ -259,10 +252,7 @@ def make_pr_repo(tmp_path: Path) -> tuple[Path, Path]:
     (checkout / "profiles").mkdir()
     (checkout / "profiles" / "repo_name").write_text("test-overlay\n", encoding="utf-8")
 
-    def git(*args: str) -> str:
-        return run(
-            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-        ).stdout.strip()
+    git = git_for(checkout)
 
     git("init", "-b", "master")
     git("config", "user.name", "Overlay Test")
@@ -855,10 +845,7 @@ def test_no_pr_preserves_unpublished_branch(monkeypatch, tmp_path: Path, capsys,
     checkout, pkg = make_pr_repo(tmp_path)
     branch = "update/cat-pkg"
 
-    def git(*args: str) -> str:
-        return run(
-            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-        ).stdout.strip()
+    git = git_for(checkout)
 
     def require_gh() -> None:
         if not gh_available:
@@ -895,10 +882,7 @@ def test_remote_divergence_stops_before_writing(monkeypatch, tmp_path: Path, cap
     checkout, pkg = make_pr_repo(tmp_path)
     branch = "update/cat-pkg"
 
-    def git(*args: str) -> str:
-        return run(
-            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-        ).stdout.strip()
+    git = git_for(checkout)
 
     remote = tmp_path / "origin.git"
     git("clone", "--bare", ".", str(remote))
@@ -937,10 +921,7 @@ def test_next_update_after_squash_merge(monkeypatch, tmp_path: Path, capsys, obs
     checkout, pkg = make_pr_repo(tmp_path)
     branch = "update/cat-pkg"
 
-    def git(*args: str) -> str:
-        return run(
-            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-        ).stdout.strip()
+    git = git_for(checkout)
 
     remote = tmp_path / "origin.git"
     git("clone", "--bare", ".", str(remote))
@@ -1051,10 +1032,7 @@ def test_non_pr_refuses_to_drop_local_work(monkeypatch, tmp_path: Path, relative
     checkout, pkg = make_pr_repo(tmp_path)
     monkeypatch.delenv("OVERLAY_TOOLS_KEEP_VERSIONS", raising=False)
 
-    def git(*args: str) -> str:
-        return run(
-            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-        ).stdout.strip()
+    git = git_for(checkout)
 
     old = checkout / relative
     old.write_text("staged\n")
@@ -1097,10 +1075,7 @@ def test_non_pr_commit_preserves_unrelated_staged_changes(monkeypatch, tmp_path:
     checkout, pkg = make_pr_repo(tmp_path)
     cache = checkout / "metadata" / "md5-cache" / "cat"
 
-    def git(*args: str) -> str:
-        return run(
-            ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-        ).stdout.strip()
+    git = git_for(checkout)
 
     monkeypatch.delenv("OVERLAY_TOOLS_KEEP_VERSIONS", raising=False)
     monkeypatch.setattr(
@@ -1131,6 +1106,25 @@ def test_non_pr_commit_preserves_unrelated_staged_changes(monkeypatch, tmp_path:
 
 
 class TestPrGuardrails:
+    @pytest.fixture
+    def git_backed_repo(self, monkeypatch, tmp_path):
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.is_git_repo", lambda path: True)
+        monkeypatch.setattr("overlay_tools.cli.update_ebuild.git_root", lambda path: tmp_path)
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.git_default_branch", lambda path: "main"
+        )
+        monkeypatch.setattr(
+            "overlay_tools.cli.update_ebuild.git_current_branch", lambda path: "main"
+        )
+
+    @pytest.fixture
+    def no_open_pr(self, monkeypatch):
+        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
+        monkeypatch.setattr(
+            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
+            lambda *args, **kwargs: None,
+        )
+
     def test_refreshes_open_hex_pr_from_its_latest_ebuild(
         self, monkeypatch, tmp_path: Path, capsys
     ):
@@ -1141,10 +1135,7 @@ class TestPrGuardrails:
         cache = checkout / "metadata" / "md5-cache" / "app-accessibility"
         branch = "update/app-accessibility-hex-bin"
 
-        def git(*args: str) -> str:
-            return run(
-                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-            ).stdout.strip()
+        git = git_for(checkout)
 
         git("init", "-b", "master")
         git("config", "user.name", "Overlay Test")
@@ -1334,57 +1325,34 @@ class TestPrGuardrails:
 
         assert result == 1
 
-    def test_git_backed_run_requires_repo_name_before_dry_run(self, monkeypatch, tmp_path: Path):
+    @pytest.mark.usefixtures("git_backed_repo")
+    def test_git_backed_run_requires_repo_name_before_dry_run(self, tmp_path: Path):
         pkg_path = tmp_path / "cat" / "pkg"
         pkg_path.mkdir(parents=True)
         (pkg_path / "pkg-1.0.0.ebuild").write_text("", encoding="utf-8")
-
-        monkeypatch.setattr("overlay_tools.cli.update_ebuild.is_git_repo", lambda path: True)
-        monkeypatch.setattr("overlay_tools.cli.update_ebuild.git_root", lambda path: tmp_path)
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_default_branch", lambda path: "main"
-        )
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_current_branch", lambda path: "main"
-        )
 
         result = main(["--dry-run", "--version", "1.0.1", str(pkg_path)])
 
         assert result == 1
 
-    def test_git_backed_run_rejects_skip_manifest(self, monkeypatch, tmp_path: Path):
+    @pytest.mark.usefixtures("git_backed_repo")
+    def test_git_backed_run_rejects_skip_manifest(self, tmp_path: Path):
         pkg_path = tmp_path / "cat" / "pkg"
         pkg_path.mkdir(parents=True)
         (pkg_path / "pkg-1.0.0.ebuild").write_text("", encoding="utf-8")
         (tmp_path / "profiles").mkdir()
         (tmp_path / "profiles" / "repo_name").write_text("test-overlay\n", encoding="utf-8")
 
-        monkeypatch.setattr("overlay_tools.cli.update_ebuild.is_git_repo", lambda path: True)
-        monkeypatch.setattr("overlay_tools.cli.update_ebuild.git_root", lambda path: tmp_path)
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_default_branch", lambda path: "main"
-        )
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_current_branch", lambda path: "main"
-        )
-
         result = main(["--skip-manifest", "--version", "1.0.1", str(pkg_path)])
 
         assert result == 1
 
+    @pytest.mark.usefixtures("git_backed_repo")
     def test_runtime_errors_return_one(self, monkeypatch, tmp_path: Path):
         pkg_path = tmp_path / "cat" / "pkg"
         pkg_path.mkdir(parents=True)
         (pkg_path / "pkg-1.0.0.ebuild").write_text("", encoding="utf-8")
 
-        monkeypatch.setattr("overlay_tools.cli.update_ebuild.is_git_repo", lambda path: True)
-        monkeypatch.setattr("overlay_tools.cli.update_ebuild.git_root", lambda path: tmp_path)
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_default_branch", lambda path: "main"
-        )
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_current_branch", lambda path: "main"
-        )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.apply_ebuild_update",
             lambda log, args, plan: (_ for _ in ()).throw(RuntimeError("boom")),
@@ -1394,6 +1362,7 @@ class TestPrGuardrails:
 
         assert result == 1
 
+    @pytest.mark.usefixtures("git_backed_repo")
     def test_non_pr_flow_does_not_restore_branch(self, monkeypatch, tmp_path: Path):
         pkg_path = tmp_path / "cat" / "pkg"
         pkg_path.mkdir(parents=True)
@@ -1403,14 +1372,6 @@ class TestPrGuardrails:
 
         checkout_calls: list[str] = []
 
-        monkeypatch.setattr("overlay_tools.cli.update_ebuild.is_git_repo", lambda path: True)
-        monkeypatch.setattr("overlay_tools.cli.update_ebuild.git_root", lambda path: tmp_path)
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_default_branch", lambda path: "main"
-        )
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.git_current_branch", lambda path: "main"
-        )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.run_ebuild_manifest",
             lambda path: (path.parent / "Manifest").write_text("", encoding="utf-8"),
@@ -1476,25 +1437,18 @@ class TestPrGuardrails:
         assert not plan.new_cache_path.exists()
         assert preexisting_note.read_text(encoding="utf-8") == "keep me\n"
 
+    @pytest.mark.usefixtures("no_open_pr")
     def test_failed_pr_run_leaves_original_branch_clean(self, monkeypatch, tmp_path: Path):
         checkout, pkg = make_pr_repo(tmp_path)
         cache = checkout / "metadata" / "md5-cache" / "cat"
 
-        def git(*args: str) -> str:
-            return run(
-                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-            ).stdout.strip()
+        git = git_for(checkout)
 
         def failing_manifest(path: Path) -> None:
             (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
             (checkout / "notes.txt").write_text("keep me\n", encoding="utf-8")
             raise RuntimeError("manifest boom")
 
-        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
-        monkeypatch.setattr(
-            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
-            lambda *args, **kwargs: None,
-        )
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", failing_manifest)
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.run_egencache_update", lambda *args, **kwargs: None
@@ -1515,16 +1469,14 @@ class TestPrGuardrails:
         assert git("rev-parse", "update/cat-pkg") == git("rev-parse", "master")
 
     @pytest.mark.parametrize("behind_base", [False, True])
+    @pytest.mark.usefixtures("no_open_pr")
     def test_pr_failure_after_commit_preserves_commit(
         self, monkeypatch, tmp_path: Path, behind_base
     ):
         checkout, pkg = make_pr_repo(tmp_path)
         cache = checkout / "metadata" / "md5-cache" / "cat"
 
-        def git(*args: str) -> str:
-            return run(
-                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-            ).stdout.strip()
+        git = git_for(checkout)
 
         if behind_base:
             git("branch", "update/cat-pkg")
@@ -1542,11 +1494,6 @@ class TestPrGuardrails:
         def failing_push(*args: Any, **kwargs: Any) -> None:
             raise CalledProcessError(1, ["git", "push"])
 
-        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
-        monkeypatch.setattr(
-            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
-            lambda *args, **kwargs: None,
-        )
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", write_manifest)
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_egencache_update", write_cache)
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.git_push", failing_push)
@@ -1559,13 +1506,11 @@ class TestPrGuardrails:
         assert git("show", "update/cat-pkg:cat/pkg/pkg-1.3.0.ebuild") == "EAPI=8"
         assert not (pkg / "pkg-1.3.0.ebuild").exists()
 
+    @pytest.mark.usefixtures("no_open_pr")
     def test_failed_pr_run_from_feature_branch_still_cleans_up(self, monkeypatch, tmp_path: Path):
         checkout, pkg = make_pr_repo(tmp_path)
 
-        def git(*args: str) -> str:
-            return run(
-                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-            ).stdout.strip()
+        git = git_for(checkout)
 
         git("checkout", "-b", "update/cat-pkg")
 
@@ -1573,11 +1518,6 @@ class TestPrGuardrails:
             (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
             raise RuntimeError("manifest boom")
 
-        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
-        monkeypatch.setattr(
-            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
-            lambda *args, **kwargs: None,
-        )
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", failing_manifest)
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.run_egencache_update", lambda *args, **kwargs: None
@@ -1591,25 +1531,18 @@ class TestPrGuardrails:
         assert (pkg / "Manifest").read_text(encoding="utf-8") == "original\n"
         assert git("status", "--porcelain") == ""
 
+    @pytest.mark.usefixtures("no_open_pr")
     def test_interrupted_pr_run_cleans_up_before_returning_to_original_branch(
         self, monkeypatch, tmp_path: Path
     ):
         checkout, pkg = make_pr_repo(tmp_path)
 
-        def git(*args: str) -> str:
-            return run(
-                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-            ).stdout.strip()
+        git = git_for(checkout)
 
         def interrupted_manifest(path: Path) -> None:
             (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
             raise KeyboardInterrupt()
 
-        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
-        monkeypatch.setattr(
-            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
-            lambda *args, **kwargs: None,
-        )
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.run_ebuild_manifest", interrupted_manifest
         )
@@ -1623,15 +1556,13 @@ class TestPrGuardrails:
         assert (pkg / "Manifest").read_text(encoding="utf-8") == "original\n"
         assert git("status", "--porcelain") == ""
 
+    @pytest.mark.usefixtures("no_open_pr")
     def test_failed_pr_run_preserves_preexisting_untracked_files_in_pkg_dir(
         self, monkeypatch, tmp_path: Path
     ):
         checkout, pkg = make_pr_repo(tmp_path)
 
-        def git(*args: str) -> str:
-            return run(
-                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-            ).stdout.strip()
+        git = git_for(checkout)
 
         git("config", "status.showUntrackedFiles", "no")
         work_notes = pkg / "work-notes.txt"
@@ -1641,11 +1572,6 @@ class TestPrGuardrails:
             (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
             raise RuntimeError("manifest boom")
 
-        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
-        monkeypatch.setattr(
-            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
-            lambda *args, **kwargs: None,
-        )
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", failing_manifest)
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.run_egencache_update", lambda *args, **kwargs: None
@@ -1658,25 +1584,18 @@ class TestPrGuardrails:
         assert not (pkg / "pkg-1.3.0.ebuild").exists()
         assert (pkg / "Manifest").read_text(encoding="utf-8") == "original\n"
 
+    @pytest.mark.usefixtures("no_open_pr")
     def test_failed_pr_rollback_does_not_checkout_original_branch(
         self, monkeypatch, tmp_path: Path
     ):
         checkout, pkg = make_pr_repo(tmp_path)
 
-        def git(*args: str) -> str:
-            return run(
-                ["git", *args], cwd=checkout, check=True, capture_output=True, text=True
-            ).stdout.strip()
+        git = git_for(checkout)
 
         def failing_manifest(path: Path) -> None:
             (path.parent / "Manifest").write_text("partial\n", encoding="utf-8")
             raise RuntimeError("manifest boom")
 
-        monkeypatch.setattr("overlay_tools.core.gh_utils.gh_require_available", lambda: None)
-        monkeypatch.setattr(
-            "overlay_tools.core.gh_utils.gh_find_open_update_pr_for_package",
-            lambda *args, **kwargs: None,
-        )
         monkeypatch.setattr("overlay_tools.cli.update_ebuild.run_ebuild_manifest", failing_manifest)
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.discard_partial_pr_changes",
