@@ -467,13 +467,7 @@ def generate_context(start: Path, *, full: bool = False) -> dict[str, Any]:
     active_items = [item for item in policy_items if item["active"]]
     eclass_dir = root / "eclass"
     eclasses = []
-    try:
-        eclass_mode = eclass_dir.lstat().st_mode
-    except FileNotFoundError:
-        pass
-    else:
-        if not stat.S_ISDIR(eclass_mode):
-            raise ValueError(f"Invalid inventory {eclass_dir}: expected a real directory")
+    if real_directory(eclass_dir):
         for path, mode in inventory_entries(eclass_dir):
             if not path.name.endswith(".eclass"):
                 continue

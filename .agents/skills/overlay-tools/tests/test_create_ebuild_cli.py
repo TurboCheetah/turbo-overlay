@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from overlay_tools.cli.create_ebuild import main as invoke
+
 
 @pytest.fixture
 def overlay(tmp_path: Path) -> Path:
@@ -38,12 +40,6 @@ def arguments(root: Path, *extra: str) -> list[str]:
         "owner@example.org",
         *extra,
     ]
-
-
-def invoke(args: list[str]) -> int:
-    from overlay_tools.cli.create_ebuild import main
-
-    return main(args)
 
 
 @pytest.fixture
@@ -102,8 +98,6 @@ def assert_markers_unchanged(overlay, before):
 def test_entropy_failure_leaves_no_open_descriptors_or_artifacts(overlay, capsys, monkeypatch):
     import secrets
 
-    from overlay_tools.cli.create_ebuild import main
-
     # Count invocation-owned FDs, not ctypes' retained libffi FD on Python 3.14.
     before = set(os.listdir("/proc/self/fd"))
 
@@ -111,7 +105,7 @@ def test_entropy_failure_leaves_no_open_descriptors_or_artifacts(overlay, capsys
         raise OSError("entropy source unavailable")
 
     monkeypatch.setattr(secrets, "token_hex", unavailable_entropy)
-    assert main(arguments(overlay, "--write")) == 1
+    assert invoke(arguments(overlay, "--write")) == 1
     captured = capsys.readouterr()
     assert "entropy source unavailable" in captured.err
     assert not captured.out

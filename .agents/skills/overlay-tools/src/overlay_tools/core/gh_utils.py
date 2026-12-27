@@ -63,7 +63,7 @@ def gh_find_pr_by_head(
     result = run(cmd, cwd=repo_root, check=True, capture=True)
     output = result.stdout.strip()
 
-    if not output or output == "[]":
+    if not output:
         return None
 
     try:
@@ -150,7 +150,7 @@ def gh_find_open_update_pr_for_package(
     result = run(cmd, cwd=repo_root, check=True, capture=True)
     output = result.stdout.strip()
 
-    if not output or output == "[]":
+    if not output:
         return None
 
     try:

@@ -236,19 +236,11 @@ def check_package(
     # channel against upstream.
     selected = select_channel(ebuilds)
     if selected is None:
-        if all("9999" in eb.pv for eb in ebuilds):
-            return build_status(
-                category=category,
-                name=name,
-                current_version="9999",
-                status="unknown",
-            )
         return build_status(
             category=category,
             name=name,
-            current_version="unknown",
-            status="error",
-            error_message="No channel groups found",
+            current_version="9999",
+            status="unknown",
         )
 
     _, best_ebuild = selected

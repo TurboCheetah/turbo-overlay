@@ -13,9 +13,7 @@ KEEP_VERSIONS_ENV_VAR = "OVERLAY_TOOLS_KEEP_VERSIONS"
 DEFAULT_KEEP_VERSIONS = 3
 
 
-SKIP_DIRS = frozenset(
-    {"metadata", "profiles", "licenses", "deprecated", ".git", ".opencode", ".agents"}
-)
+SKIP_DIRS = frozenset({"metadata", "profiles", "licenses", "deprecated"})
 
 
 @dataclass

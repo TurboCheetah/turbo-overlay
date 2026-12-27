@@ -107,7 +107,7 @@ def inspect(number, expected_head, *, agent_reviewed=False):
         "pr", "view", str(number), "-R", REPO, "--json", "statusCheckRollup,reviewDecision"
     )
     checks = details.get("statusCheckRollup") or []
-    if not checks or not any(c.get("workflowName") in {"ci", "pkgcheck"} for c in checks):
+    if not any(c.get("workflowName") in {"ci", "pkgcheck"} for c in checks):
         reasons.append("no completed repository CI or pkgcheck workflow")
     if not any(
         c.get("__typename") == "CheckRun"
@@ -131,7 +131,7 @@ def inspect(number, expected_head, *, agent_reviewed=False):
         gh("api", f"repos/{REPO}/pulls/{number}/reviews", "--paginate", "--slurp")
     )
     latest = {}
-    verdicts = {}
+    changes_requested = set()
     for review in reviews:
         login = (review.get("user") or {}).get("login") or "ghost"
         user = login.lower().removesuffix("[bot]")
@@ -149,12 +149,11 @@ def inspect(number, expected_head, *, agent_reviewed=False):
         # the CHANGES_REQUESTED review itself flips that object's state to
         # DISMISSED, so it never activates a block here.
         if review["state"] == "CHANGES_REQUESTED":
-            verdicts[login] = review["state"]
+            changes_requested.add(login)
         elif review["state"] == "APPROVED":
-            verdicts.pop(login, None)
-    for login, state in sorted(verdicts.items()):
-        if state == "CHANGES_REQUESTED":
-            reasons.append(f"changes requested by {login} and not approved or dismissed")
+            changes_requested.discard(login)
+    for login in sorted(changes_requested):
+        reasons.append(f"changes requested by {login} and not approved or dismissed")
 
     # The agent's own review can replace bot reviews that are unavailable for
     # any authorized same-repo PR (Cubic may decline bot-authored PRs). All GitHub, CI,

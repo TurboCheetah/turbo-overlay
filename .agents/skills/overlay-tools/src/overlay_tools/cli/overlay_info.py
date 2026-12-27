@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(
                 f"Summary exceeds the {SUMMARY_OUTPUT_BYTES}-byte output budget; use --full"
             )
-    except (OSError, UnicodeError, ValueError, RuntimeError, OverlayToolsError) as exc:
+    except (OSError, ValueError, RuntimeError, OverlayToolsError) as exc:
         print(f"overlay-info: error: {exc}", file=sys.stderr)
         return 2
     sys.stdout.write(output)
