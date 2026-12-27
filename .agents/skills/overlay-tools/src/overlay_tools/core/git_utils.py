@@ -104,7 +104,6 @@ def git_checkout_branch(
         start_point: Starting point for new branch
         track_remote: If branch doesn't exist locally, try to track origin/<branch>
     """
-    # If tracking remote requested, fetch and setup tracking
     if track_remote and not create:
         # Check if branch exists locally
         local_exists = (
@@ -118,7 +117,6 @@ def git_checkout_branch(
         )
 
         if not local_exists:
-            # Try to fetch and checkout tracking the remote
             git_fetch_branch(repo_root, branch)
             result = run(
                 ["git", "checkout", "--track", f"origin/{branch}"],
@@ -128,7 +126,6 @@ def git_checkout_branch(
             )
             if result.returncode == 0:
                 return
-            # Fall through to normal checkout if tracking failed
 
     cmd = ["git", "checkout"]
     if create:

@@ -158,7 +158,6 @@ def gh_find_open_update_pr_for_package(
         if not data:
             return None
 
-        # Branch prefix to match (both new and legacy styles)
         branch_prefix = f"update/{category}-{name}"
 
         matching_prs = []
@@ -166,8 +165,6 @@ def gh_find_open_update_pr_for_package(
             head_ref = pr.get("headRefName", "")
             base_ref = pr.get("baseRefName", "")
 
-            # Check if branch matches our pattern
-            # Exact match: update/category-name
             # Prefix match: update/category-name-* (legacy version-specific).
             # The suffix must be version-shaped so that sibling package names
             # (e.g. update/dev-util-t3code-bin or update/dev-util-t3code-2fa)
@@ -178,7 +175,6 @@ def gh_find_open_update_pr_for_package(
                 else ""
             )
             if head_ref == branch_prefix or bool(LEGACY_VERSION_SUFFIX_RE.fullmatch(suffix)):
-                # If base filter specified, check it
                 if base and base_ref != base:
                     continue
                 matching_prs.append(pr)
@@ -186,7 +182,6 @@ def gh_find_open_update_pr_for_package(
         if not matching_prs:
             return None
 
-        # Return the most recently updated PR (highest updatedAt)
         # This handles the edge case of multiple open PRs for the same package
         matching_prs.sort(key=lambda p: p.get("updatedAt", ""), reverse=True)
         pr = matching_prs[0]
