@@ -1,4 +1,3 @@
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -14,30 +13,20 @@ from overlay_tools.core.errors import EbuildParseError
 
 
 class TestParseEbuildFilename:
-    def test_simple_name(self):
-        result = parse_ebuild_filename(Path("foo-1.2.3.ebuild"))
-        assert result.pn == "foo"
-        assert result.pv == "1.2.3"
-
-    def test_name_with_dash(self):
-        result = parse_ebuild_filename(Path("foo-bar-1.2.3.ebuild"))
-        assert result.pn == "foo-bar"
-        assert result.pv == "1.2.3"
-
-    def test_version_with_suffix(self):
-        result = parse_ebuild_filename(Path("pkg-1.2.3_p1.ebuild"))
-        assert result.pn == "pkg"
-        assert result.pv == "1.2.3_p1"
-
-    def test_version_with_revision(self):
-        result = parse_ebuild_filename(Path("pkg-1.2.3-r1.ebuild"))
-        assert result.pn == "pkg"
-        assert result.pv == "1.2.3-r1"
-
-    def test_bin_suffix(self):
-        result = parse_ebuild_filename(Path("hayase-bin-6.4.48.ebuild"))
-        assert result.pn == "hayase-bin"
-        assert result.pv == "6.4.48"
+    @pytest.mark.parametrize(
+        "filename, name, version",
+        [
+            ("foo-1.2.3.ebuild", "foo", "1.2.3"),
+            ("foo-bar-1.2.3.ebuild", "foo-bar", "1.2.3"),
+            ("pkg-1.2.3_p1.ebuild", "pkg", "1.2.3_p1"),
+            ("pkg-1.2.3-r1.ebuild", "pkg", "1.2.3-r1"),
+            ("hayase-bin-6.4.48.ebuild", "hayase-bin", "6.4.48"),
+        ],
+    )
+    def test_parse_name_and_version(self, filename, name, version):
+        result = parse_ebuild_filename(Path(filename))
+        assert result.pn == name
+        assert result.pv == version
 
     def test_invalid_filename(self):
         with pytest.raises(EbuildParseError):
@@ -49,53 +38,41 @@ class TestParseEbuildFilename:
 
 
 class TestReadEbuildVars:
-    def test_read_simple_vars(self):
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".ebuild", delete=False) as f:
-            f.write("EAPI=8\n")
-            f.write('DESCRIPTION="A test package"\n')
-            f.write("HOMEPAGE='https://example.com'\n")
-            f.write('MY_PV="1.2.3"\n')
-            f.flush()
+    def test_read_simple_vars(self, tmp_path: Path):
+        path = tmp_path / "pkg.ebuild"
+        path.write_text(
+            "EAPI=8\n"
+            'DESCRIPTION="A test package"\n'
+            "HOMEPAGE='https://example.com'\n"
+            'MY_PV="1.2.3"\n'
+        )
 
-            result = read_ebuild_vars(Path(f.name))
-            assert result["EAPI"] == "8"
-            assert result["DESCRIPTION"] == "A test package"
-            assert result["HOMEPAGE"] == "https://example.com"
-            assert result["MY_PV"] == "1.2.3"
+        result = read_ebuild_vars(path)
+        assert result["EAPI"] == "8"
+        assert result["DESCRIPTION"] == "A test package"
+        assert result["HOMEPAGE"] == "https://example.com"
+        assert result["MY_PV"] == "1.2.3"
 
-            Path(f.name).unlink()
+    def test_read_specific_keys(self, tmp_path: Path):
+        path = tmp_path / "pkg.ebuild"
+        path.write_text('EAPI=8\nDESCRIPTION="A test package"\nHOMEPAGE="https://example.com"\n')
 
-    def test_read_specific_keys(self):
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".ebuild", delete=False) as f:
-            f.write("EAPI=8\n")
-            f.write('DESCRIPTION="A test package"\n')
-            f.write('HOMEPAGE="https://example.com"\n')
-            f.flush()
-
-            result = read_ebuild_vars(Path(f.name), {"HOMEPAGE"})
-            assert "HOMEPAGE" in result
-            assert "DESCRIPTION" not in result
-
-            Path(f.name).unlink()
+        result = read_ebuild_vars(path, {"HOMEPAGE"})
+        assert "HOMEPAGE" in result
+        assert "DESCRIPTION" not in result
 
 
 class TestUpdateEbuildVar:
-    def test_update_existing_var(self):
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".ebuild", delete=False) as f:
-            f.write("EAPI=8\n")
-            f.write('MY_PV="1.2.3"\n')
-            f.write('DESCRIPTION="Test"\n')
-            f.flush()
-            path = Path(f.name)
+    def test_update_existing_var(self, tmp_path: Path):
+        path = tmp_path / "pkg.ebuild"
+        path.write_text('EAPI=8\nMY_PV="1.2.3"\nDESCRIPTION="Test"\n')
 
-            result = update_ebuild_var(path, "MY_PV", "2.0.0")
-            assert result is True
+        result = update_ebuild_var(path, "MY_PV", "2.0.0")
+        assert result is True
 
-            content = path.read_text()
-            assert 'MY_PV="2.0.0"' in content
-            assert "EAPI=8" in content
-
-            path.unlink()
+        content = path.read_text()
+        assert 'MY_PV="2.0.0"' in content
+        assert "EAPI=8" in content
 
     def test_update_value_with_backreferences_is_not_interpreted(self, tmp_path: Path):
         path = tmp_path / "pkg.ebuild"
@@ -122,17 +99,12 @@ class TestUpdateEbuildVar:
         assert content == 'MY_PV="1.0 \\"\\$(id)\\" \\`whoami\\`"\nDESCRIPTION="Test"\n'
         assert read_ebuild_vars(path, {"MY_PV"})["MY_PV"] == value
 
-    def test_update_nonexistent_var(self):
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".ebuild", delete=False) as f:
-            f.write("EAPI=8\n")
-            f.write('DESCRIPTION="Test"\n')
-            f.flush()
-            path = Path(f.name)
+    def test_update_nonexistent_var(self, tmp_path: Path):
+        path = tmp_path / "pkg.ebuild"
+        path.write_text('EAPI=8\nDESCRIPTION="Test"\n')
 
-            result = update_ebuild_var(path, "MY_PV", "2.0.0")
-            assert result is False
-
-            path.unlink()
+        result = update_ebuild_var(path, "MY_PV", "2.0.0")
+        assert result is False
 
 
 class TestSelectLatestEbuild:

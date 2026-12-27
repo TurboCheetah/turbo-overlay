@@ -54,9 +54,7 @@ def github_calls(monkeypatch):
     return calls
 
 
-@pytest.mark.parametrize(
-    "atom", ["dev-util/t3code-bin", "dev-util/t3code-nightly-bin", "dev-util/t3code-openrc"]
-)
+@pytest.mark.parametrize("atom", EXCLUSIONS)
 def test_shipped_policy_excludes_t3_packages_at_check_cli(capsys, github_calls, atom):
     root = Path(__file__).resolve().parents[4]
     policy = json.loads((root / "metadata/update-exclusions.json").read_text())

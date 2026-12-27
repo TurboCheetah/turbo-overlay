@@ -67,6 +67,22 @@ class TestSortPackages:
         ]
 
 
+@pytest.fixture
+def packages_with_unknown():
+    return _sample_packages() + [
+        PackageStatus(
+            category="net-im",
+            name="mystery",
+            current_version="0.0.1",
+            latest_version=None,
+            gentoo_version=None,
+            github_repo=None,
+            custom_url=None,
+            status="unknown",
+        )
+    ]
+
+
 class TestSummarizePackages:
     def test_counts_status_groups(self):
         summary = summarize_packages(_sample_packages())
@@ -74,34 +90,24 @@ class TestSummarizePackages:
         assert summary == StatusSummary(updates=1, up_to_date=1, manual=1, unknown=0, errors=1)
         assert summary.checked == 2
 
-    def test_counts_unknown_statuses_separately(self):
-        summary = summarize_packages(
-            _sample_packages()
-            + [
-                PackageStatus(
-                    category="net-im",
-                    name="mystery",
-                    current_version="0.0.1",
-                    latest_version=None,
-                    gentoo_version=None,
-                    github_repo=None,
-                    custom_url=None,
-                    status="unknown",
-                )
-            ]
-        )
+    def test_counts_unknown_statuses_separately(self, packages_with_unknown):
+        summary = summarize_packages(packages_with_unknown)
 
         assert summary.unknown == 1
         assert summary.errors == 1
 
 
-class TestRenderTerminalReport:
-    def test_plain_fallback_outputs_summary(self, monkeypatch, capsys):
-        monkeypatch.setattr(
-            "overlay_tools.core.report._render_rich",
-            lambda packages: (_ for _ in ()).throw(ImportError),
-        )
+@pytest.fixture
+def plain_report(monkeypatch):
+    def unavailable(packages):
+        raise ImportError
 
+    monkeypatch.setattr("overlay_tools.core.report._render_rich", unavailable)
+
+
+class TestRenderTerminalReport:
+    @pytest.mark.usefixtures("plain_report")
+    def test_plain_fallback_outputs_summary(self, capsys):
         render_terminal_report(_sample_packages())
         output = capsys.readouterr().out
 
@@ -109,27 +115,9 @@ class TestRenderTerminalReport:
         assert "1 updates available" in output
         assert "1 need manual check" in output
 
-    def test_plain_fallback_reports_unknown_statuses(self, monkeypatch, capsys):
-        monkeypatch.setattr(
-            "overlay_tools.core.report._render_rich",
-            lambda packages: (_ for _ in ()).throw(ImportError),
-        )
-
-        render_terminal_report(
-            _sample_packages()
-            + [
-                PackageStatus(
-                    category="net-im",
-                    name="mystery",
-                    current_version="0.0.1",
-                    latest_version=None,
-                    gentoo_version=None,
-                    github_repo=None,
-                    custom_url=None,
-                    status="unknown",
-                )
-            ]
-        )
+    @pytest.mark.usefixtures("plain_report")
+    def test_plain_fallback_reports_unknown_statuses(self, capsys, packages_with_unknown):
+        render_terminal_report(packages_with_unknown)
         output = capsys.readouterr().out
 
         assert "1 unknown status" in output

@@ -121,11 +121,7 @@ def make_overlay(tmp_path: Path) -> Path:
 class TestFilterPackagesByChannel:
     def test_include_keeps_only_matching_channel(self, tmp_path: Path):
         root = make_overlay(tmp_path)
-        write_pkg_ebuild(root / "dev-util/t3code-bin/t3code-bin-0.0.40.ebuild")
-        write_pkg_ebuild(
-            root / "dev-util/t3code-nightly-bin/t3code-nightly-bin-0.0.37_pre202608301227.ebuild",
-            my_pv="0.0.37-nightly.20260830.1227",
-        )
+        write_two_channel_overlay(root)
         packages = check_updates.find_packages(root)
 
         kept = check_updates.filter_packages_by_channel(packages, include=["nightly"])
@@ -134,11 +130,7 @@ class TestFilterPackagesByChannel:
 
     def test_exclude_drops_matching_channel_and_keeps_unchanneled(self, tmp_path: Path):
         root = make_overlay(tmp_path)
-        write_pkg_ebuild(root / "dev-util/t3code-bin/t3code-bin-0.0.40.ebuild")
-        write_pkg_ebuild(
-            root / "dev-util/t3code-nightly-bin/t3code-nightly-bin-0.0.37_pre202608301227.ebuild",
-            my_pv="0.0.37-nightly.20260830.1227",
-        )
+        write_two_channel_overlay(root)
         packages = check_updates.find_packages(root)
 
         kept = check_updates.filter_packages_by_channel(packages, exclude=["nightly"])
@@ -154,11 +146,8 @@ class TestFilterPackagesByChannel:
 
 
 class TestCheckChannelEbuildNightly:
-    def test_nightly_my_pv_derives_nightly_channel(self):
-        assert check_updates._derive_channel("0.0.37-nightly.20260830.1227") == "nightly"
-        assert check_updates._derive_channel("0.2026.06.03.09.49.stable_00") == "stable"
-
-    def test_nightly_github_release_reports_update(self, tmp_path: Path):
+    @pytest.fixture
+    def nightly_package(self, tmp_path: Path):
         pkg_path = tmp_path / "dev-util" / "t3code-nightly-bin"
         pkg_path.mkdir(parents=True)
         ebuild_path = pkg_path / "t3code-nightly-bin-0.0.37_pre202608301227.ebuild"
@@ -173,6 +162,14 @@ class TestCheckChannelEbuildNightly:
             '<remote-id type="github">pingdotgg/t3code</remote-id>'
             "</upstream></pkgmetadata>"
         )
+        return ebuild, pkg_path
+
+    def test_nightly_my_pv_derives_nightly_channel(self):
+        assert check_updates._derive_channel("0.0.37-nightly.20260830.1227") == "nightly"
+        assert check_updates._derive_channel("0.2026.06.03.09.49.stable_00") == "stable"
+
+    def test_nightly_github_release_reports_update(self, nightly_package):
+        ebuild, pkg_path = nightly_package
 
         class FakeGitHubClient:
             def get_latest_release(self, repo: str, channel: str | None = None):
@@ -195,21 +192,8 @@ class TestCheckChannelEbuildNightly:
         assert status.github_repo == "pingdotgg/t3code"
         assert status.my_pv == "0.0.37-nightly.20260830.1227"
 
-    def test_nightly_current_equal_reports_up_to_date(self, tmp_path: Path):
-        pkg_path = tmp_path / "dev-util" / "t3code-nightly-bin"
-        pkg_path.mkdir(parents=True)
-        ebuild_path = pkg_path / "t3code-nightly-bin-0.0.37_pre202608301227.ebuild"
-        write_nightly_ebuild(
-            ebuild_path,
-            version="0.0.37_pre202608301227",
-            my_pv="0.0.37-nightly.20260830.1227",
-        )
-        ebuild = EbuildName("t3code-nightly-bin", "0.0.37_pre202608301227", ebuild_path)
-        (pkg_path / "metadata.xml").write_text(
-            "<pkgmetadata><upstream>"
-            '<remote-id type="github">pingdotgg/t3code</remote-id>'
-            "</upstream></pkgmetadata>"
-        )
+    def test_nightly_current_equal_reports_up_to_date(self, nightly_package):
+        ebuild, pkg_path = nightly_package
 
         class FakeGitHubClient:
             def get_latest_release(self, repo: str, channel: str | None = None):

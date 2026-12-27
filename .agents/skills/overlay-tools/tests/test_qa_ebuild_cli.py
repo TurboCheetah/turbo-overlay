@@ -20,6 +20,12 @@ HEADER = (
 )
 
 
+def write_cache(root: Path, ebuild: Path) -> None:
+    cache = root / "metadata/md5-cache" / ebuild.parent.parent.name / ebuild.stem
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text("EAPI=8\n_md5_=" + hashlib.md5(ebuild.read_bytes()).hexdigest() + "\n")
+
+
 def make_overlay(root: Path, *, thin: bool = False, atom: str = "dev-util/adapter") -> Path:
     (root / "profiles").mkdir(parents=True, exist_ok=True)
     (root / "profiles/repo_name").write_text("test-overlay\n")
@@ -37,11 +43,7 @@ def make_overlay(root: Path, *, thin: bool = False, atom: str = "dev-util/adapte
     )
     (package / "files").mkdir()
     (package / "files/adapter.patch").write_bytes(b"local patch\n")
-    cache = root / "metadata/md5-cache" / atom
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.with_name(cache.name + "-1").write_text(
-        "EAPI=8\n_md5_=" + hashlib.md5(ebuild.read_bytes()).hexdigest() + "\n"
-    )
+    write_cache(root, ebuild)
     write_manifest(package, thin=thin)
     return root
 
@@ -79,9 +81,7 @@ def add_version(root: Path, atom: str, version: int) -> Path:
     package = root / atom
     ebuild = package / f"{package.name}-{version}.ebuild"
     ebuild.write_bytes((package / f"{package.name}-1.ebuild").read_bytes())
-    (root / "metadata/md5-cache" / atom).with_name(ebuild.stem).write_text(
-        "EAPI=8\n_md5_=" + hashlib.md5(ebuild.read_bytes()).hexdigest() + "\n"
-    )
+    write_cache(root, ebuild)
     return ebuild
 
 
@@ -163,9 +163,7 @@ def test_later_ebuild_read_failure_preserves_actual_bash_and_advisory_coverage(
         make_overlay(root, thin=True, atom="dev-util/zother")
     ebuild = add_version(root, "dev-util/adapter", 2)
     ebuild.write_bytes(b"EAPI=8\n\xff\n")
-    (root / "metadata/md5-cache/dev-util/adapter-2").write_text(
-        "EAPI=8\n_md5_=" + hashlib.md5(ebuild.read_bytes()).hexdigest() + "\n"
-    )
+    write_cache(root, ebuild)
     if not completed_bash:
         path = tmp_path / "no-bash"
         path.mkdir()
@@ -314,13 +312,17 @@ def git(root: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def test_changed_since_includes_commits_staged_unstaged_and_reports_untracked(tmp_path, capsys):
-    root = make_overlay(tmp_path, thin=True)
-    make_overlay(root, thin=True, atom="dev-util/other")
+def initialize_git_fixture(root: Path) -> str:
     git(root, "init", "-q")
     git(root, "add", ".")
     git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
-    base = git(root, "rev-parse", "HEAD")
+    return git(root, "rev-parse", "HEAD")
+
+
+def test_changed_since_includes_commits_staged_unstaged_and_reports_untracked(tmp_path, capsys):
+    root = make_overlay(tmp_path, thin=True)
+    make_overlay(root, thin=True, atom="dev-util/other")
+    base = initialize_git_fixture(root)
     (root / "dev-util/adapter/metadata.xml").write_text("<pkgmetadata/>")
     git(root, "add", "dev-util/adapter/metadata.xml")
     git(
@@ -398,6 +400,26 @@ def test_default_never_launches_pkgcheck(tmp_path, capsys, monkeypatch):
     assert not sentinel.exists()
 
 
+def run_launcher(launcher: Path, root: Path, *args: str, env=None, timeout=None):
+    return subprocess.run(
+        [str(launcher), "--overlay-path", str(root), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+    )
+
+
+def scan_args(name, target="metadata/layout.conf"):
+    return ["--all", "--json"] if name == "qa-ebuild" else ["--informational", target]
+
+
+def run_changed(launcher, root, name, ref="HEAD"):
+    flags = ["--json"] if name == "qa-ebuild" else []
+    return run_launcher(launcher, root, "--changed-since", ref, *flags)
+
+
 def public_launcher(tmp_path: Path, name: str) -> Path:
     """Run the real launcher with this test run's already provisioned interpreter."""
     tools = Path(__file__).resolve().parents[1]
@@ -463,18 +485,10 @@ def test_real_launchers_reject_regular_file_replaced_by_fifo_without_blocking(
         "io.open = io_open\nos.open = os_open\n"
     )
     launcher = fault_launcher(tmp_path, name, source)
-    args = (
-        ["--all", "--json"] if name == "qa-ebuild" else ["--informational", "metadata/layout.conf"]
-    )
+    args = scan_args(name)
     before = snapshot(root)
     # The input is a real FIFO with no writer. The old path read blocks until killed.
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=3,
-    )
+    result = run_launcher(launcher, root, *args, timeout=3)
     assert marker.read_text() == "regular-to-fifo"
     assert result.returncode == (2 if name == "qa-ebuild" else 0), result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
@@ -513,19 +527,8 @@ def test_public_changed_selection_preserves_index_and_checkout(
     root = make_overlay(tmp_path / "repo", thin=True)
     patch = root / "dev-util/adapter/files/adapter.patch"
     patch.write_bytes(b"alpha\n")
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
-    if configuration == "include":
-        config = root / ".git/diff.config"
-        git(root, "config", "--file", str(config), "diff.autoRefreshIndex", "true")
-        git(root, "config", "include.path", str(config))
-    elif configuration == "worktree":
-        git(root, "config", "extensions.worktreeConfig", "true")
-        git(root, "config", "--worktree", "diff.autoRefreshIndex", "true")
-    elif configuration == "local":
-        git(root, "config", "diff.autoRefreshIndex", "true")
-    launcher = public_launcher(tmp_path, name)
+    initialize_git_fixture(root)
+    configure_index_refresh(root, configuration)
     patch.write_bytes(b"bravo\n")
     if change != "unstaged":
         git(root, "add", "dev-util/adapter/files/adapter.patch")
@@ -534,41 +537,7 @@ def test_public_changed_selection_preserves_index_and_checkout(
         # The first diff can otherwise smudge the index's cached stat size to zero.
         patch.write_bytes(b"alpha\n")
     # No status/diff before QA: refreshing first can hide an index write.
-    index = root / ".git/index"
-    before_index = index.read_bytes(), index.stat().st_mtime_ns
-    before = snapshot(root)
-    before_mtimes = {
-        str(path.relative_to(root)): path.stat().st_mtime_ns
-        for path in root.rglob("*")
-        if path.is_file()
-    }
-    for _ in range(2):
-        result = subprocess.run(
-            [str(launcher), "--overlay-path", str(root), "--changed-since", "HEAD"]
-            + (["--json"] if name == "qa-ebuild" else []),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        # Check each invocation against the original snapshot, not a refreshed baseline.
-        assert (index.read_bytes(), index.stat().st_mtime_ns) == before_index
-        assert snapshot(root) == before
-        assert {
-            str(path.relative_to(root)): path.stat().st_mtime_ns
-            for path in root.rglob("*")
-            if path.is_file()
-        } == before_mtimes
-        assert result.returncode == 0, result.stdout + result.stderr
-        if name == "qa-ebuild":
-            report = json.loads(result.stdout)
-            assert report["status"] == "PASS"
-            assert report["packages"] == report["selected_packages"] == ["dev-util/adapter"]
-            assert report["examined_count"] == report["selected_count"] == 1
-            assert report["coverage"]["selection"] == "git-base-plus-index-and-worktree"
-        else:
-            assert "PASS: examined 1 package(s)" in result.stdout
-            assert "dev-util/adapter" in result.stdout
-            assert "not applicable" not in result.stdout
+    repeat_changed_launcher(tmp_path, root, name, ["dev-util/adapter"])
 
 
 def configure_index_refresh(root: Path, configuration: str) -> None:
@@ -603,13 +572,7 @@ def repeat_changed_launcher(tmp_path: Path, root: Path, name: str, selected: lis
     launcher = public_launcher(tmp_path, name)
     before = checkout_state(root)
     for _ in range(2):
-        result = subprocess.run(
-            [str(launcher), "--overlay-path", str(root), "--changed-since", ref]
-            + (["--json"] if name == "qa-ebuild" else []),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = run_changed(launcher, root, name, ref)
         assert checkout_state(root) == before
         if name == "qa-ebuild":
             report = json.loads(result.stdout)
@@ -655,9 +618,7 @@ def test_public_content_selection_ignores_stat_only_changes(tmp_path, name, conf
     make_overlay(root, thin=True, atom="dev-util/other")
     patch = root / "dev-util/adapter/files/adapter.patch"
     patch.write_bytes(b"alpha\n")
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
+    initialize_git_fixture(root)
     configure_index_refresh(root, configuration)
     selected = []
     if change == "package-stat":
@@ -690,10 +651,7 @@ def test_public_content_selection_keeps_exact_three_way_union(tmp_path, name, co
         make_overlay(root, thin=True, atom=f"dev-util/{package}")
     patch = root / "dev-util/staged/files/adapter.patch"
     patch.write_bytes(b"alpha\n")
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
-    base = git(root, "rev-parse", "HEAD")
+    base = initialize_git_fixture(root)
     (root / "dev-util/adapter/files/adapter.patch").write_text("committed\n")
     git(root, "add", "dev-util/adapter")
     git(
@@ -803,16 +761,8 @@ def test_real_launchers_report_missing_bash_across_versions(tmp_path, name, miss
         )
         bash.chmod(0o755)
     before = snapshot(root)
-    args = (
-        ["--all", "--json"] if name == "qa-ebuild" else ["--informational", "metadata/layout.conf"]
-    )
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), *args],
-        env={**os.environ, "PATH": str(tools)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    args = scan_args(name)
+    result = run_launcher(launcher, root, *args, env={**os.environ, "PATH": str(tools)})
     expected = "partial" if missing_at else "unchecked"
     assert result.returncode == (2 if name == "qa-ebuild" else 0), result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
@@ -847,17 +797,8 @@ def test_public_launchers_report_invalid_xml_encoding_as_finding(tmp_path, encod
     xml.write_bytes(f'<?xml version="1.0" encoding="{encoding}"?><pkgmetadata/>'.encode("ascii"))
     launcher = public_launcher(tmp_path, name)
     before = snapshot(root)
-    args = (
-        ["--all", "--json"]
-        if name == "qa-ebuild"
-        else ["--informational", "dev-util/adapter/metadata.xml"]
-    )
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    args = scan_args(name, "dev-util/adapter/metadata.xml")
+    result = run_launcher(launcher, root, *args)
     assert result.returncode == (1 if name == "qa-ebuild" else 0), result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
     if name == "qa-ebuild":
@@ -894,12 +835,7 @@ def test_interrupted_package_scan_reports_exact_path_and_partial_coverage(tmp_pa
         "reversed": ["dev-util/zother", "dev-util/adapter"],
     }[selection]
     before = snapshot(root)
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--json", *targets],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_launcher(launcher, root, "--json", *targets)
     assert result.returncode == 2, result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
     report = json.loads(result.stdout)
@@ -966,12 +902,7 @@ def test_interrupted_second_version_never_claims_completed_package_coverage(tmp_
     )
     launcher = public_launcher(tmp_path, "qa-ebuild")
     before = snapshot(root)
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--all", "--json"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_launcher(launcher, root, "--all", "--json")
     report = json.loads(result.stdout)
     assert result.returncode == 2
     assert report["examined_count"] == 0
@@ -994,16 +925,9 @@ def test_interruption_keeps_later_packages_unchecked_in_json_and_human_output(tm
     cache = root / "metadata/md5-cache/dev-util/middle-1"
     cache.write_bytes(b"\xff\n")
     launcher = public_launcher(tmp_path, name)
-    args = (
-        ["--all", "--json"] if name == "qa-ebuild" else ["--informational", "metadata/layout.conf"]
-    )
+    args = scan_args(name)
     before = snapshot(root)
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_launcher(launcher, root, *args)
     assert result.returncode == (2 if name == "qa-ebuild" else 0)
     assert "Traceback" not in result.stdout + result.stderr
     if name == "qa-ebuild":
@@ -1058,17 +982,9 @@ def test_public_missing_cache_coverage_never_claims_all_fingerprints_checked(
             cache.unlink()
             missing.append(cache)
     launcher = public_launcher(tmp_path, name)
-    args = (
-        ["--all", "--json"] if name == "qa-ebuild" else ["--informational", "metadata/layout.conf"]
-    )
+    args = scan_args(name)
     before = snapshot(root)
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
+    result = run_launcher(launcher, root, *args, timeout=10)
     aggregate = "partial" if other_package in {"before", "after"} else expected
     assert result.returncode == (1 if name == "qa-ebuild" else 0), result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
@@ -1111,17 +1027,8 @@ def test_public_launchers_report_symlink_loops_as_inconclusive(tmp_path, locatio
             path.unlink()
         path.symlink_to(path.name)
     launcher = public_launcher(tmp_path, name)
-    args = (
-        ["--all", "--json"]
-        if name == "qa-ebuild"
-        else ["--informational", "dev-util/adapter/metadata.xml"]
-    )
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    args = scan_args(name, "dev-util/adapter/metadata.xml")
+    result = run_launcher(launcher, root, *args)
     assert result.returncode == (2 if name == "qa-ebuild" else 0), result.stderr
     assert "Traceback" not in result.stderr
     if name == "qa-ebuild":
@@ -1141,12 +1048,7 @@ def test_public_launcher_missing_manifest_respects_layout_and_reports_coverage(t
     (root / "dev-util/adapter/Manifest").unlink()
     launcher = public_launcher(tmp_path, "qa-ebuild")
     before = snapshot(root)
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--all", "--json"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_launcher(launcher, root, "--all", "--json")
     report = json.loads(result.stdout)
     assert result.returncode == (0 if thin else 1), report
     assert report["examined_count"] == 1
@@ -1167,12 +1069,7 @@ def test_public_launcher_thin_manifest_still_validates_present_local_records(tmp
     root = make_overlay(tmp_path / "repo", thin=True)
     (root / "dev-util/adapter/Manifest").write_text("AUX adapter.patch 12 SHA512 00\n")
     launcher = public_launcher(tmp_path, "qa-ebuild")
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--all", "--json"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_launcher(launcher, root, "--all", "--json")
     assert result.returncode == 1, result.stdout + result.stderr
     assert any(
         "SHA512 mismatch" in item["message"] for item in json.loads(result.stdout)["findings"]
@@ -1186,12 +1083,7 @@ def test_public_launchers_reject_blank_changed_since_without_fallback(tmp_path, 
     root = make_overlay(tmp_path / "repo", thin=True)
     launcher = public_launcher(tmp_path, name)
     args = ["--json"] if name == "qa-ebuild" else []
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--changed-since=" + ref, *targets, *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_launcher(launcher, root, "--changed-since=" + ref, *targets, *args)
     assert result.returncode == 2, result.stdout + result.stderr
     assert "not applicable" not in result.stdout
     if name == "qa-ebuild":
@@ -1211,17 +1103,7 @@ def test_public_launchers_reject_blank_changed_since_without_fallback(tmp_path, 
         )
 
 
-@pytest.mark.parametrize("driver", ["clean", "process"])
-@pytest.mark.parametrize("name", ["qa-ebuild", "qa-ebuild-check"])
-@pytest.mark.parametrize("configuration", ["local", "include", "worktree"])
-def test_public_changed_selection_never_executes_git_filters(tmp_path, driver, name, configuration):
-    root = make_overlay(tmp_path / "repo", thin=True)
-    (root / ".gitattributes").write_text("*.patch filter=probe\n")
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
-    # Configure only after committing, so setup cannot execute the filter.
-    marker = tmp_path / "FILTER_EXECUTED"
+def configure_git_filter(tmp_path, root, marker, driver, configuration):
     helper = tmp_path / "filter-probe"
     helper.write_text(
         f"#!/bin/bash\nprintf executed > {str(marker)!r}\n"
@@ -1237,17 +1119,23 @@ def test_public_changed_selection_never_executes_git_filters(tmp_path, driver, n
         git(root, "config", "--worktree", f"filter.probe.{driver}", str(helper))
     else:
         git(root, "config", f"filter.probe.{driver}", str(helper))
+
+
+@pytest.mark.parametrize("driver", ["clean", "process"])
+@pytest.mark.parametrize("name", ["qa-ebuild", "qa-ebuild-check"])
+@pytest.mark.parametrize("configuration", ["local", "include", "worktree"])
+def test_public_changed_selection_never_executes_git_filters(tmp_path, driver, name, configuration):
+    root = make_overlay(tmp_path / "repo", thin=True)
+    (root / ".gitattributes").write_text("*.patch filter=probe\n")
+    initialize_git_fixture(root)
+    # Configure only after committing, so setup cannot execute the filter.
+    marker = tmp_path / "FILTER_EXECUTED"
+    configure_git_filter(tmp_path, root, marker, driver, configuration)
     # Same-size content change forces Git to compare bytes, not just file length.
     (root / "dev-util/adapter/files/adapter.patch").write_bytes(b"other patch\n")
     before = snapshot(root)
     launcher = public_launcher(tmp_path, name)
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--changed-since", "HEAD"]
-        + (["--json"] if name == "qa-ebuild" else []),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_changed(launcher, root, name)
     assert not marker.exists(), "Read-only Git selection executed a configured filter"
     assert result.returncode == 2, result.stdout + result.stderr
     if name == "qa-ebuild":
@@ -1412,9 +1300,7 @@ def test_syntax_check_does_not_execute_or_infer_patch_handling(
     package = root / "dev-util/adapter"
     ebuild = package / "adapter-1.ebuild"
     ebuild.write_text(HEADER + "EAPI=8\n" + source)
-    (root / "metadata/md5-cache/dev-util/adapter-1").write_text(
-        "EAPI=8\n_md5_=" + hashlib.md5(ebuild.read_bytes()).hexdigest() + "\n"
-    )
+    write_cache(root, ebuild)
     write_manifest(package)
     startup = tmp_path / "startup"
     startup.write_text("touch SHOULD_NOT_EXIST\n")
@@ -1520,9 +1406,7 @@ def test_missing_environment_launcher_is_inconclusive_without_bootstrap(tmp_path
 )
 def test_changed_selection_handles_empty_deleted_and_shared_paths(tmp_path, capsys, change):
     root = make_overlay(tmp_path, thin=True)
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
+    initialize_git_fixture(root)
     if change == "untracked":
         make_overlay(root, thin=True, atom="dev-util/new")
         # make_overlay rewrites shared tracked bytes unchanged. Force the stale
@@ -1546,9 +1430,7 @@ def test_syntax_error_is_a_finding_and_dist_bytes_remain_unchecked(tmp_path, cap
     root = make_overlay(tmp_path, thin=True)
     ebuild = root / "dev-util/adapter/adapter-1.ebuild"
     ebuild.write_text(HEADER + "EAPI=8\nif then\n")
-    (root / "metadata/md5-cache/dev-util/adapter-1").write_text(
-        "EAPI=8\n_md5_=" + hashlib.md5(ebuild.read_bytes()).hexdigest() + "\n"
-    )
+    write_cache(root, ebuild)
     (root / "dev-util/adapter/Manifest").write_text("DIST not-fetched.tar.gz 42 SHA512 00\n")
     status, report = run(root, capsys, "dev-util/adapter")
     assert status == 1
@@ -1586,28 +1468,17 @@ def test_xml_does_not_resolve_external_entity(tmp_path, capsys):
 def test_changed_selection_ignores_inherited_git_checkout_overrides(tmp_path):
     root = make_overlay(tmp_path / "repo", thin=True)
     decoy = make_overlay(tmp_path / "decoy", thin=True, atom="dev-util/decoy")
-    for tree in [root, decoy]:
-        git(tree, "init", "-q")
-        git(tree, "add", ".")
-        git(
-            tree,
-            "-c",
-            "user.name=QA",
-            "-c",
-            "user.email=qa@example.invalid",
-            "commit",
-            "-qm",
-            "base",
-        )
-    base = git(root, "rev-parse", "HEAD")
+    base = initialize_git_fixture(root)
+    initialize_git_fixture(decoy)
     (root / "dev-util/adapter/metadata.xml").write_text("<pkgmetadata/>")
     before_root, before_decoy = snapshot(root), snapshot(decoy)
     launcher = Path(__file__).resolve().parents[1] / "bin/qa-ebuild"
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--changed-since", base, "--json"],
-        text=True,
-        capture_output=True,
-        check=False,
+    result = run_launcher(
+        launcher,
+        root,
+        "--changed-since",
+        base,
+        "--json",
         env={
             **os.environ,
             "GIT_DIR": str(decoy / ".git"),
@@ -1624,10 +1495,7 @@ def test_changed_selection_ignores_inherited_git_checkout_overrides(tmp_path):
 @pytest.mark.parametrize("configuration", ["host-files", "inherited-config"])
 def test_changed_selection_ignores_host_git_configuration(tmp_path, configuration):
     root = make_overlay(tmp_path / "repo", thin=True)
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
-    base = git(root, "rev-parse", "HEAD")
+    base = initialize_git_fixture(root)
     (root / "dev-util/adapter/metadata.xml").write_text("<pkgmetadata/>")
     environment = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     if configuration == "host-files":
@@ -1645,23 +1513,14 @@ def test_changed_selection_ignores_host_git_configuration(tmp_path, configuratio
     else:
         environment.update({"GIT_CONFIG_COUNT": "invalid", "GIT_CONFIG_PARAMETERS": "bad"})
     launcher = Path(__file__).resolve().parents[1] / "bin/qa-ebuild"
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--changed-since", base, "--json"],
-        text=True,
-        capture_output=True,
-        check=False,
-        env=environment,
-    )
+    result = run_launcher(launcher, root, "--changed-since", base, "--json", env=environment)
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(result.stdout)["packages"] == ["dev-util/adapter"]
 
 
 def test_missing_partial_repository_base_never_launches_fetch(tmp_path):
     root = make_overlay(tmp_path / "repo", thin=True)
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
-    base = git(root, "rev-parse", "HEAD")
+    base = initialize_git_fixture(root)
     (root / "dev-util/adapter/metadata.xml").write_text("<pkgmetadata/>")
     git(root, "add", ".")
     git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "head")
@@ -1678,24 +1537,18 @@ def test_missing_partial_repository_base_never_launches_fetch(tmp_path):
     (root / ".git/objects" / base[:2] / base[2:]).unlink()
     before = snapshot(root)
     launcher = Path(__file__).resolve().parents[1] / "bin/qa-ebuild"
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--changed-since", base, "--json"],
-        text=True,
-        capture_output=True,
-        check=False,
+    result = run_launcher(
+        launcher,
+        root,
+        "--changed-since",
+        base,
+        "--json",
         env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
     )
     assert result.returncode == 2, result.stdout + result.stderr
     assert json.loads(result.stdout)["status"] == "INCONCLUSIVE"
     assert not sentinel.exists(), "Missing objects must not trigger a promisor remote fetch"
     assert snapshot(root) == before
-
-
-def initialize_git_fixture(root: Path) -> str:
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
-    return git(root, "rev-parse", "HEAD")
 
 
 def add_gitlink_fixture(parent: Path, child: Path, head: str) -> None:
@@ -1741,31 +1594,11 @@ def test_public_changed_selection_preflights_submodule_filters(
             (submodule / ".git").write_text(f"gitdir: {gitdir}\n")
     child = children[-1]
     marker = tmp_path / "SUBMODULE_FILTER_EXECUTED"
-    helper = tmp_path / "filter-probe"
-    helper.write_text(
-        f"#!/bin/bash\nprintf executed > {str(marker)!r}\n"
-        + ("exec /bin/cat\n" if driver == "clean" else "exit 1\n")
-    )
-    helper.chmod(0o755)
-    if configuration == "include":
-        config = tmp_path / "filter.config"
-        git(child, "config", "--file", str(config), f"filter.probe.{driver}", str(helper))
-        git(child, "config", "include.path", str(config))
-    elif configuration == "worktree":
-        git(child, "config", "extensions.worktreeConfig", "true")
-        git(child, "config", "--worktree", f"filter.probe.{driver}", str(helper))
-    else:
-        git(child, "config", f"filter.probe.{driver}", str(helper))
+    configure_git_filter(tmp_path, child, marker, driver, configuration)
     (child / "payload").write_bytes(b"bravo\n")
     launcher = public_launcher(tmp_path, name)
     before = snapshot(root)
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--changed-since", "HEAD"]
-        + (["--json"] if name == "qa-ebuild" else []),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_changed(launcher, root, name)
     assert not marker.exists(), "Git inspected a populated submodule before safety preflight"
     assert result.returncode == 2, result.stdout + result.stderr
     if name == "qa-ebuild":
@@ -1805,13 +1638,7 @@ def test_public_changed_selection_validates_children_without_changing_package_ma
     (root / "dev-util/adapter/files/adapter.patch").write_bytes(b"other patch\n")
     launcher = public_launcher(tmp_path, name)
     before = snapshot(root)
-    result = subprocess.run(
-        [str(launcher), "--overlay-path", str(root), "--changed-since", "HEAD"]
-        + (["--json"] if name == "qa-ebuild" else []),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = run_changed(launcher, root, name)
     safe = state in {"dirty", "unpopulated"}
     assert result.returncode == (0 if safe else 2), result.stdout + result.stderr
     if name == "qa-ebuild":
@@ -1918,9 +1745,7 @@ def test_cache_maps_only_to_exact_package(tmp_path, capsys):
     status, report = run(root, capsys, cache)
     assert status == 0
     assert report["packages"] == ["dev-util/foo-2-bin"]
-    git(root, "init", "-q")
-    git(root, "add", ".")
-    git(root, "-c", "user.name=QA", "-c", "user.email=qa@example.invalid", "commit", "-qm", "base")
+    initialize_git_fixture(root)
     (root / cache).unlink()
     status, report = run(root, capsys, "--changed-since", "HEAD")
     assert status == 1

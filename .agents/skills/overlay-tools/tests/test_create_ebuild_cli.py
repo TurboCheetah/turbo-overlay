@@ -1,5 +1,6 @@
 """Acceptance tests at the public create-ebuild main/launcher boundaries."""
 
+import os
 from contextlib import suppress
 from pathlib import Path
 
@@ -45,8 +46,60 @@ def invoke(args: list[str]) -> int:
     return main(args)
 
 
+@pytest.fixture
+def offline(monkeypatch):
+    import socket
+    import subprocess
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unexpected network or process execution")
+
+    monkeypatch.setattr(socket, "socket", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+
+
+def assert_no_overlay_fds(overlay):
+    for entry in Path("/proc/self/fd").iterdir():
+        with suppress(FileNotFoundError):
+            assert not os.readlink(entry).startswith(str(overlay))
+
+
+def close_overlay_fds(overlay, real_close):
+    for entry in Path("/proc/self/fd").iterdir():
+        with suppress(FileNotFoundError):
+            if os.readlink(entry).startswith(str(overlay)):
+                real_close(int(entry.name))
+
+
+def reuse_descriptor(tmp_path, fd, real_open, real_close):
+    sentinel = real_open(tmp_path / "sentinel", os.O_CREAT | os.O_RDWR, 0o600)
+    if sentinel != fd:
+        os.dup2(sentinel, fd)
+        real_close(sentinel)
+    return fd
+
+
+def is_marker(marker_path, path, directory_fd):
+    return (
+        path == marker_path.name
+        and directory_fd is not None
+        and os.readlink(f"/proc/self/fd/{directory_fd}") == str(marker_path.parent)
+    )
+
+
+def assert_markers_unchanged(overlay, before):
+    assert sorted(p.relative_to(overlay).as_posix() for p in overlay.rglob("*")) == [
+        "metadata",
+        "metadata/layout.conf",
+        "profiles",
+        "profiles/repo_name",
+    ]
+    assert {
+        p.relative_to(overlay): p.read_bytes() for p in overlay.rglob("*") if p.is_file()
+    } == before
+
+
 def test_entropy_failure_leaves_no_open_descriptors_or_artifacts(overlay, capsys, monkeypatch):
-    import os
     import secrets
 
     from overlay_tools.cli.create_ebuild import main
@@ -331,17 +384,10 @@ def test_symlink_targets_or_parents_cannot_escape(overlay, tmp_path, location):
         ("https://example.org/tool?filename=tool", ".bin"),
     ],
 )
+@pytest.mark.usefixtures("offline")
 def test_direct_archive_query_hints_preserve_literal_url_without_fetching(
-    overlay, capsys, monkeypatch, mode, url, suffix
+    overlay, capsys, mode, url, suffix
 ):
-    import socket
-    import subprocess
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("unexpected network or process execution")
-
-    monkeypatch.setattr(socket, "socket", forbidden)
-    monkeypatch.setattr(subprocess, "Popen", forbidden)
     assert invoke(arguments(overlay, mode, "--upstream-url", url)) == 0
     output = capsys.readouterr().out
     assert f'SRC_URI="{url} -> ${{P}}{suffix}"' in output
@@ -481,15 +527,8 @@ def test_unsupported_or_conflicting_modes_fail_before_writes(overlay, extra):
 
 
 @pytest.mark.parametrize("mode", ["--dry-run", "--write"])
-def test_no_network_subprocess_or_ebuild_execution(overlay, monkeypatch, mode):
-    import socket
-    import subprocess
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("unexpected network or process execution")
-
-    monkeypatch.setattr(socket, "socket", forbidden)
-    monkeypatch.setattr(subprocess, "Popen", forbidden)
+@pytest.mark.usefixtures("offline")
+def test_no_network_subprocess_or_ebuild_execution(overlay, mode):
     assert invoke(arguments(overlay, mode)) == 0
 
 
@@ -498,7 +537,6 @@ def test_no_network_subprocess_or_ebuild_execution(overlay, monkeypatch, mode):
 def test_io_failure_removes_only_own_partial_outputs(
     overlay, monkeypatch, capsys, failure, existing_category
 ):
-    import os
 
     category = overlay / "dev-util"
     if existing_category:
@@ -533,7 +571,6 @@ def test_postrename_fsync_failure_rolls_back_owned_package_and_allows_retry(
     overlay, monkeypatch, capsys, existing_category, failure_errno
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     target = category / "example-bin"
@@ -563,9 +600,7 @@ def test_postrename_fsync_failure_rolls_back_owned_package_and_allows_retry(
         assert (category / "unrelated").read_bytes() == b"other writer\x00\xff"
     else:
         assert not category.exists()
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_no_overlay_fds(overlay)
     assert invoke(arguments(overlay, "--write")) == 0
     assert "Written starter only" in capsys.readouterr().out
     assert sorted(p.name for p in target.iterdir()) == [
@@ -580,7 +615,6 @@ def test_rollback_fsync_failure_retains_primary_and_names_synced_category(
     overlay, monkeypatch, capsys, existing_category, failure_at
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     target = category / "example-bin"
@@ -620,9 +654,7 @@ def test_rollback_fsync_failure_retains_primary_and_names_synced_category(
         assert (category / "unrelated").read_bytes() == b"other writer\x00\xff"
     else:
         assert not category.exists()
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_no_overlay_fds(overlay)
     assert invoke(arguments(overlay, "--write")) == 0
     assert "Written starter only" in capsys.readouterr().out
 
@@ -631,7 +663,6 @@ def test_category_rmdir_enotempty_preserves_entry_and_diagnoses_residual(
     overlay, monkeypatch, capsys
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     real_rmdir = os.rmdir
@@ -664,7 +695,6 @@ def test_category_cleanup_reports_exact_concurrent_residual_paths(
     overlay, tmp_path, monkeypatch, capsys, entry_kind
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     residual = category / "other-writer"
@@ -715,9 +745,7 @@ def test_category_cleanup_reports_exact_concurrent_residual_paths(
         assert residual.readlink() == outside
     assert [p.name for p in outside.iterdir()] == ["keep"]
     assert (outside / "keep").read_bytes() == b"outside\x00\xff"
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_no_overlay_fds(overlay)
 
 
 @pytest.mark.parametrize(
@@ -727,7 +755,6 @@ def test_postrename_fsync_failure_preserves_unknown_entries_with_published_paths
     overlay, tmp_path, monkeypatch, capsys, mutation
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     target = category / "example-bin"
@@ -778,9 +805,7 @@ def test_postrename_fsync_failure_preserves_unknown_entries_with_published_paths
     assert [p.name for p in category.iterdir()] == ["example-bin"]
     assert [p.name for p in outside.iterdir()] == ["keep"]
     assert (outside / "keep").read_bytes() == b"outside\x00\xff"
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_no_overlay_fds(overlay)
 
 
 @pytest.mark.parametrize("failure_at", ["open", "fstat", "list", "close-EIO", "close-EINTR"])
@@ -788,7 +813,6 @@ def test_category_residual_scan_failure_preserves_primary_and_closes_once(
     overlay, tmp_path, monkeypatch, capsys, failure_at
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     residual = category / "other-writer"
@@ -843,11 +867,7 @@ def test_category_residual_scan_failure_preserves_primary_and_closes_once(
         real_close(fd)
         if fd == scan_fd and failure_at.startswith("close-") and not triggered:
             triggered = True
-            sentinel_fd = real_open(tmp_path / "sentinel", os.O_CREAT | os.O_RDWR, 0o600)
-            if sentinel_fd != fd:
-                os.dup2(sentinel_fd, fd)
-                real_close(sentinel_fd)
-                sentinel_fd = fd
+            sentinel_fd = reuse_descriptor(tmp_path, fd, real_open, real_close)
             raise OSError(
                 getattr(errno, failure_at.removeprefix("close-")), "secondary residual scan failure"
             )
@@ -877,9 +897,7 @@ def test_category_residual_scan_failure_preserves_primary_and_closes_once(
             real_fstat(sentinel_fd)
         else:
             assert f"{category}: cannot inspect residual entries:" in captured.err
-        for entry in Path("/proc/self/fd").iterdir():
-            with suppress(FileNotFoundError):
-                assert not os.readlink(entry).startswith(str(overlay))
+        assert_no_overlay_fds(overlay)
     finally:
         if sentinel_fd is not None:
             real_close(sentinel_fd)
@@ -890,7 +908,6 @@ def test_category_residual_scan_does_not_inspect_a_replacement(
     overlay, tmp_path, monkeypatch, capsys, replacement
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     moved = tmp_path / "moved-category"
@@ -947,13 +964,10 @@ def test_category_residual_scan_does_not_inspect_a_replacement(
         assert category.readlink() == outside
     assert [p.name for p in outside.iterdir()] == ["keep"]
     assert (outside / "keep").read_bytes() == b"outside\x00\xff"
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_no_overlay_fds(overlay)
 
 
 def test_publish_fsyncs_the_category_directory(overlay, monkeypatch, capsys):
-    import os
 
     fsynced: list[tuple[int, str]] = []
     real_fsync = os.fsync
@@ -979,7 +993,6 @@ def test_postpublish_fsync_failure_rolls_back_published_package(
     overlay, monkeypatch, capsys, existing_category
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     target = category / "example-bin"
@@ -1030,7 +1043,6 @@ def test_rollback_sync_failure_names_synced_category_not_removed_child(
     overlay, monkeypatch, capsys, existing_category
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     target = category / "example-bin"
@@ -1077,7 +1089,6 @@ def test_descriptor_close_errors_continue_cleanup_without_masking_failure_or_ret
     overlay, tmp_path, monkeypatch, capsys, close_at, write_failure, close_errno
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     target = category / "example-bin"
@@ -1122,11 +1133,7 @@ def test_descriptor_close_errors_continue_cleanup_without_masking_failure_or_ret
             triggered = True
             diagnostic_path = path
             # The kernel released the FD. Another open can reuse it before close raises.
-            sentinel_fd = real_open(tmp_path / "sentinel", os.O_CREAT | os.O_RDWR, 0o600)
-            if sentinel_fd != fd:
-                os.dup2(sentinel_fd, fd)
-                real_close(sentinel_fd)
-                sentinel_fd = fd
+            sentinel_fd = reuse_descriptor(tmp_path, fd, real_open, real_close)
             raise OSError(getattr(errno, close_errno), "injected descriptor close failure")
 
     monkeypatch.setattr(os, "open", observe_open)
@@ -1167,12 +1174,7 @@ def test_descriptor_close_errors_continue_cleanup_without_masking_failure_or_ret
         if sentinel_fd is not None:
             real_close(sentinel_fd)
         # Keep a failing regression run from leaking descriptors into other tests.
-        for entry in Path("/proc/self/fd").iterdir():
-            try:
-                if os.readlink(entry).startswith(str(overlay)):
-                    real_close(int(entry.name))
-            except FileNotFoundError:
-                pass
+        close_overlay_fds(overlay, real_close)
 
 
 @pytest.mark.parametrize("walk", [1, 2, 3, 4, 5])
@@ -1181,7 +1183,6 @@ def test_each_root_traversal_parent_close_failure_releases_child_without_retry(
     overlay, tmp_path, monkeypatch, capsys, walk, close_errno
 ):
     import errno
-    import os
 
     real_open, real_close = os.open, os.close
 
@@ -1209,11 +1210,7 @@ def test_each_root_traversal_parent_close_failure_releases_child_without_retry(
             real_close(fd)
             if walks == walk and path == str(parent) and not triggered:
                 triggered = True
-                sentinel_fd = real_open(tmp_path / "sentinel", os.O_CREAT | os.O_RDWR, 0o600)
-                if sentinel_fd != fd:
-                    os.dup2(sentinel_fd, fd)
-                    real_close(sentinel_fd)
-                    sentinel_fd = fd
+                sentinel_fd = reuse_descriptor(tmp_path, fd, real_open, real_close)
                 raise OSError(getattr(errno, close_errno), "injected traversal close failure")
 
         try:
@@ -1249,7 +1246,6 @@ def test_traversal_cleanup_close_errors_preserve_primary_and_each_owned_child(
     overlay, tmp_path, monkeypatch, capsys, failure_at, close_errno
 ):
     import errno
-    import os
 
     real_open, real_close = os.open, os.close
     owned = {}
@@ -1316,7 +1312,6 @@ def test_attachment_root_close_retains_primary_error_and_uncertain_absolute_path
     overlay, tmp_path, monkeypatch, capsys, walk, fstat_failure, close_errno
 ):
     import errno
-    import os
 
     real_open, real_close, real_fstat = os.open, os.close, os.fstat
     walks = 0
@@ -1348,11 +1343,7 @@ def test_attachment_root_close_retains_primary_error_and_uncertain_absolute_path
         real_close(fd)
         if walks == walk and path == str(overlay) and not triggered:
             triggered = True
-            sentinel_fd = real_open(tmp_path / "sentinel", os.O_CREAT | os.O_RDWR, 0o600)
-            if sentinel_fd != fd:
-                os.dup2(sentinel_fd, fd)
-                real_close(sentinel_fd)
-                sentinel_fd = fd
+            sentinel_fd = reuse_descriptor(tmp_path, fd, real_open, real_close)
             raise OSError(getattr(errno, close_errno), "secondary attachment close failure")
 
     monkeypatch.setattr(os, "open", observe_open)
@@ -1391,7 +1382,6 @@ def test_validation_descriptor_close_errors_preserve_failure_and_other_owners(
     overlay, tmp_path, monkeypatch, capsys, close_at, primary_failure, close_errno, mode
 ):
     import errno
-    import os
 
     category = overlay / "dev-util"
     category.mkdir()
@@ -1443,11 +1433,7 @@ def test_validation_descriptor_close_errors_preserve_failure_and_other_owners(
         real_close(fd)
         if path == str(close_path) and not triggered:
             triggered = True
-            sentinel_fd = real_open(tmp_path / "sentinel", os.O_CREAT | os.O_RDWR, 0o600)
-            if sentinel_fd != fd:
-                os.dup2(sentinel_fd, fd)
-                real_close(sentinel_fd)
-                sentinel_fd = fd
+            sentinel_fd = reuse_descriptor(tmp_path, fd, real_open, real_close)
             raise OSError(getattr(errno, close_errno), "secondary validation close failure")
 
     monkeypatch.setattr(os, "open", observe_open)
@@ -1485,7 +1471,6 @@ def test_validation_descriptor_close_errors_preserve_failure_and_other_owners(
 def test_marker_complete_valid_text_accepts_long_names_and_multibyte_layouts(
     overlay, capsys, marker_name, mode, character_count, newline
 ):
-    import os
 
     marker_path = overlay / marker_name
     if marker_name == "profiles/repo_name":
@@ -1525,9 +1510,7 @@ def test_marker_complete_valid_text_accepts_long_names_and_multibyte_layouts(
     assert sorted(p.relative_to(overlay).as_posix() for p in overlay.rglob("*")) == sorted(expected)
     for path, content in before.items():
         assert (overlay / path).read_bytes() == content
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_no_overlay_fds(overlay)
 
 
 @pytest.mark.parametrize("marker_name", ["profiles/repo_name", "metadata/layout.conf"])
@@ -1537,7 +1520,6 @@ def test_marker_utf8_tail_error_survives_close_failure_and_descriptor_reuse(
     overlay, tmp_path, monkeypatch, capsys, marker_name, mode, close_errno
 ):
     import errno
-    import os
 
     marker_path = overlay / marker_name
     marker_path.write_bytes(b"a" * 16384 + b"\xff\n")
@@ -1558,11 +1540,7 @@ def test_marker_utf8_tail_error_survives_close_failure_and_descriptor_reuse(
             close_attempts += 1
             fd = self.source.fileno()
             self.source.close()
-            sentinel_fd = real_open(tmp_path / "sentinel", os.O_CREAT | os.O_RDWR, 0o600)
-            if sentinel_fd != fd:
-                os.dup2(sentinel_fd, fd)
-                real_close(sentinel_fd)
-                sentinel_fd = fd
+            sentinel_fd = reuse_descriptor(tmp_path, fd, real_open, real_close)
             raise OSError(getattr(errno, close_errno), "secondary marker tail close failure")
 
     def tracked_fdopen(fd, *args, **kwargs):
@@ -1585,26 +1563,13 @@ def test_marker_utf8_tail_error_survives_close_failure_and_descriptor_reuse(
         assert sentinel_fd is not None
         os.fstat(sentinel_fd)
         assert not captured.out
-        assert sorted(p.relative_to(overlay).as_posix() for p in overlay.rglob("*")) == [
-            "metadata",
-            "metadata/layout.conf",
-            "profiles",
-            "profiles/repo_name",
-        ]
-        assert {
-            p.relative_to(overlay): p.read_bytes() for p in overlay.rglob("*") if p.is_file()
-        } == before
-        for entry in Path("/proc/self/fd").iterdir():
-            with suppress(FileNotFoundError):
-                assert not os.readlink(entry).startswith(str(overlay))
+        assert_markers_unchanged(overlay, before)
+        assert_no_overlay_fds(overlay)
     finally:
         if sentinel_fd is not None:
             with suppress(OSError):
                 real_close(sentinel_fd)
-        for entry in Path("/proc/self/fd").iterdir():
-            with suppress(FileNotFoundError):
-                if os.readlink(entry).startswith(str(overlay)):
-                    real_close(int(entry.name))
+        close_overlay_fds(overlay, real_close)
 
 
 @pytest.mark.parametrize("marker_name", ["profiles/repo_name", "metadata/layout.conf"])
@@ -1612,7 +1577,6 @@ def test_marker_utf8_tail_error_survives_close_failure_and_descriptor_reuse(
 def test_marker_invalid_utf8_tail_refuses_without_artifacts_or_leaks(
     overlay, capsys, marker_name, mode
 ):
-    import os
 
     marker_path = overlay / marker_name
     # Beyond both the old character limit and TextIOWrapper's decoder read-ahead.
@@ -1624,25 +1588,14 @@ def test_marker_invalid_utf8_tail_refuses_without_artifacts_or_leaks(
     assert "utf-8" in captured.err
     assert "invalid start byte" in captured.err
     assert not captured.out
-    assert sorted(p.relative_to(overlay).as_posix() for p in overlay.rglob("*")) == [
-        "metadata",
-        "metadata/layout.conf",
-        "profiles",
-        "profiles/repo_name",
-    ]
-    assert {
-        p.relative_to(overlay): p.read_bytes() for p in overlay.rglob("*") if p.is_file()
-    } == before
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_markers_unchanged(overlay, before)
+    assert_no_overlay_fds(overlay)
 
 
 @pytest.mark.parametrize("mode", ["--dry-run", "--write"])
 def test_marker_invalid_repository_name_tail_refuses_without_artifacts_or_leaks(
     overlay, capsys, mode
 ):
-    import os
 
     marker_path = overlay / "profiles/repo_name"
     marker_path.write_bytes(b"a" * 4096 + b"/unchecked-tail\n")
@@ -1652,18 +1605,8 @@ def test_marker_invalid_repository_name_tail_refuses_without_artifacts_or_leaks(
     captured = capsys.readouterr()
     assert "overlay needs a valid profiles/repo_name" in captured.err
     assert not captured.out
-    assert sorted(p.relative_to(overlay).as_posix() for p in overlay.rglob("*")) == [
-        "metadata",
-        "metadata/layout.conf",
-        "profiles",
-        "profiles/repo_name",
-    ]
-    assert {
-        p.relative_to(overlay): p.read_bytes() for p in overlay.rglob("*") if p.is_file()
-    } == before
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_markers_unchanged(overlay, before)
+    assert_no_overlay_fds(overlay)
 
 
 @pytest.mark.parametrize("marker_name", ["profiles/repo_name", "metadata/layout.conf"])
@@ -1674,7 +1617,6 @@ def test_marker_invalid_repository_name_tail_refuses_without_artifacts_or_leaks(
 def test_nonregular_markers_are_rejected_without_opening_them(
     overlay, monkeypatch, capsys, marker_name, mode, file_type
 ):
-    import os
     import stat
 
     marker_path = overlay / marker_name
@@ -1683,17 +1625,9 @@ def test_nonregular_markers_are_rejected_without_opening_them(
     inspected = []
     opened = []
 
-    def is_marker(path, kwargs):
-        directory_fd = kwargs.get("dir_fd")
-        return (
-            path == marker_path.name
-            and directory_fd is not None
-            and os.readlink(f"/proc/self/fd/{directory_fd}") == str(marker_path.parent)
-        )
-
     def nonregular_stat(path, *args, **kwargs):
         info = real_stat(path, *args, **kwargs)
-        if is_marker(path, kwargs):
+        if is_marker(marker_path, path, kwargs.get("dir_fd")):
             inspected.append(kwargs.get("follow_symlinks"))
             values = list(info)
             values[0] = getattr(stat, file_type) | 0o600
@@ -1701,7 +1635,7 @@ def test_nonregular_markers_are_rejected_without_opening_them(
         return info
 
     def guarded_open(path, flags, *args, **kwargs):
-        if is_marker(path, kwargs):
+        if is_marker(marker_path, path, kwargs.get("dir_fd")):
             opened.append(path)
             # Never open a real device, even on a failing regression run.
             raise OSError("nonregular marker open attempted")
@@ -1717,18 +1651,8 @@ def test_nonregular_markers_are_rejected_without_opening_them(
     )
     assert "overlay markers must be regular files" in captured.err
     assert not captured.out
-    assert sorted(p.relative_to(overlay).as_posix() for p in overlay.rglob("*")) == [
-        "metadata",
-        "metadata/layout.conf",
-        "profiles",
-        "profiles/repo_name",
-    ]
-    assert {
-        p.relative_to(overlay): p.read_bytes() for p in overlay.rglob("*") if p.is_file()
-    } == before
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_markers_unchanged(overlay, before)
+    assert_no_overlay_fds(overlay)
 
 
 @pytest.mark.parametrize("marker_name", ["profiles/repo_name", "metadata/layout.conf"])
@@ -1738,7 +1662,6 @@ def test_marker_replaced_by_fifo_is_checked_before_fdopen_and_closed_once(
     overlay, tmp_path, monkeypatch, capsys, marker_name, mode, close_errno
 ):
     import errno
-    import os
     import stat
 
     marker_path = overlay / marker_name
@@ -1750,12 +1673,7 @@ def test_marker_replaced_by_fifo_is_checked_before_fdopen_and_closed_once(
 
     def replaced_stat(path, *args, **kwargs):
         info = real_stat(path, *args, **kwargs)
-        directory_fd = kwargs.get("dir_fd")
-        if (
-            path == marker_path.name
-            and directory_fd is not None
-            and os.readlink(f"/proc/self/fd/{directory_fd}") == str(marker_path.parent)
-        ):
+        if is_marker(marker_path, path, kwargs.get("dir_fd")):
             assert kwargs.get("follow_symlinks") is False
             assert stat.S_ISREG(info.st_mode)
             events.append("stat")
@@ -1765,12 +1683,7 @@ def test_marker_replaced_by_fifo_is_checked_before_fdopen_and_closed_once(
 
     def tracked_open(path, flags, *args, **kwargs):
         nonlocal marker_fd
-        directory_fd = kwargs.get("dir_fd")
-        if (
-            path == marker_path.name
-            and directory_fd is not None
-            and os.readlink(f"/proc/self/fd/{directory_fd}") == str(marker_path.parent)
-        ):
+        if is_marker(marker_path, path, kwargs.get("dir_fd")):
             # Assert before a real FIFO open so regressions cannot block the test.
             assert flags & os.O_NONBLOCK
             assert flags & os.O_NOFOLLOW
@@ -1799,11 +1712,7 @@ def test_marker_replaced_by_fifo_is_checked_before_fdopen_and_closed_once(
             events.append("close")
             real_close(fd)
             if close_errno is not None:
-                sentinel_fd = real_open(tmp_path / "sentinel", os.O_CREAT | os.O_RDWR, 0o600)
-                if sentinel_fd != fd:
-                    os.dup2(sentinel_fd, fd)
-                    real_close(sentinel_fd)
-                    sentinel_fd = fd
+                sentinel_fd = reuse_descriptor(tmp_path, fd, real_open, real_close)
                 raise OSError(getattr(errno, close_errno), "secondary FIFO close failure")
         else:
             real_close(fd)
@@ -1844,17 +1753,12 @@ def test_marker_replaced_by_fifo_is_checked_before_fdopen_and_closed_once(
         )
         expected = "masters = gentoo\n" if marker_name == "profiles/repo_name" else "test-overlay\n"
         assert (overlay / other_name).read_text() == expected
-        for entry in Path("/proc/self/fd").iterdir():
-            with suppress(FileNotFoundError):
-                assert not os.readlink(entry).startswith(str(overlay))
+        assert_no_overlay_fds(overlay)
     finally:
         if sentinel_fd is not None:
             with suppress(OSError):
                 real_close(sentinel_fd)
-        for entry in Path("/proc/self/fd").iterdir():
-            with suppress(FileNotFoundError):
-                if os.readlink(entry).startswith(str(overlay)):
-                    real_close(int(entry.name))
+        close_overlay_fds(overlay, real_close)
 
 
 @pytest.mark.parametrize("marker_name", ["profiles/repo_name", "metadata/layout.conf"])
@@ -1864,7 +1768,6 @@ def test_marker_precheck_errors_refuse_without_opening_or_artifacts(
     overlay, monkeypatch, capsys, marker_name, mode, stat_errno
 ):
     import errno
-    import os
 
     marker_path = overlay / marker_name
     before = {p.relative_to(overlay): p.read_bytes() for p in overlay.rglob("*") if p.is_file()}
@@ -1872,22 +1775,14 @@ def test_marker_precheck_errors_refuse_without_opening_or_artifacts(
     inspected = []
     opened = []
 
-    def is_marker(path, kwargs):
-        fd = kwargs.get("dir_fd")
-        return (
-            path == marker_path.name
-            and fd is not None
-            and os.readlink(f"/proc/self/fd/{fd}") == str(marker_path.parent)
-        )
-
     def failed_stat(path, *args, **kwargs):
-        if is_marker(path, kwargs):
+        if is_marker(marker_path, path, kwargs.get("dir_fd")):
             inspected.append(kwargs.get("follow_symlinks"))
             raise OSError(getattr(errno, stat_errno), "original marker precheck failure")
         return real_stat(path, *args, **kwargs)
 
     def guarded_open(path, flags, *args, **kwargs):
-        if is_marker(path, kwargs):
+        if is_marker(marker_path, path, kwargs.get("dir_fd")):
             opened.append(path)
             raise OSError("marker opened after failed precheck")
         return real_open(path, flags, *args, **kwargs)
@@ -1900,18 +1795,8 @@ def test_marker_precheck_errors_refuse_without_opening_or_artifacts(
     assert inspected == [False]
     assert opened == []
     assert not captured.out
-    assert sorted(p.relative_to(overlay).as_posix() for p in overlay.rglob("*")) == [
-        "metadata",
-        "metadata/layout.conf",
-        "profiles",
-        "profiles/repo_name",
-    ]
-    assert {
-        p.relative_to(overlay): p.read_bytes() for p in overlay.rglob("*") if p.is_file()
-    } == before
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_markers_unchanged(overlay, before)
+    assert_no_overlay_fds(overlay)
 
 
 @pytest.mark.parametrize("marker_name", ["profiles/repo_name", "metadata/layout.conf"])
@@ -1919,7 +1804,6 @@ def test_marker_precheck_errors_refuse_without_opening_or_artifacts(
 def test_launcher_refuses_real_fifo_markers_without_waiting_or_artifacts(
     overlay, tmp_path, marker_name, mode
 ):
-    import os
     import stat
     import subprocess
 
@@ -1958,7 +1842,6 @@ def test_marker_descriptor_transfer_and_close_preserve_failure_without_retry_or_
     overlay, tmp_path, monkeypatch, capsys, marker_name, failure_at, close_errno
 ):
     import errno
-    import os
 
     marker_path = overlay / marker_name
     real_fdopen, real_fstat, real_close, real_open = os.fdopen, os.fstat, os.close, os.open
@@ -1968,11 +1851,7 @@ def test_marker_descriptor_transfer_and_close_preserve_failure_without_retry_or_
     def fail_after_release(fd):
         nonlocal sentinel_fd, close_attempts
         close_attempts += 1
-        sentinel_fd = real_open(tmp_path / "sentinel", os.O_CREAT | os.O_RDWR, 0o600)
-        if sentinel_fd != fd:
-            os.dup2(sentinel_fd, fd)
-            real_close(sentinel_fd)
-            sentinel_fd = fd
+        sentinel_fd = reuse_descriptor(tmp_path, fd, real_open, real_close)
         raise OSError(getattr(errno, close_errno), "secondary marker close failure")
 
     class Marker:
@@ -2032,17 +1911,12 @@ def test_marker_descriptor_transfer_and_close_preserve_failure_without_retry_or_
         real_fstat(sentinel_fd)
         assert not captured.out
         assert not (overlay / "dev-util").exists()
-        for entry in Path("/proc/self/fd").iterdir():
-            with suppress(FileNotFoundError):
-                assert not os.readlink(entry).startswith(str(overlay))
+        assert_no_overlay_fds(overlay)
     finally:
         if sentinel_fd is not None:
             with suppress(OSError):
                 real_close(sentinel_fd)
-        for entry in Path("/proc/self/fd").iterdir():
-            with suppress(FileNotFoundError):
-                if os.readlink(entry).startswith(str(overlay)):
-                    real_close(int(entry.name))
+        close_overlay_fds(overlay, real_close)
 
 
 @pytest.mark.parametrize("failure_at", ["fstat", "fdopen"])
@@ -2051,7 +1925,6 @@ def test_artifact_descriptor_is_closed_when_ownership_transfer_fails(
     overlay, monkeypatch, capsys, failure_at, close_failure
 ):
     import errno
-    import os
 
     real_fstat, real_fdopen, real_close = os.fstat, os.fdopen, os.close
     artifact_fd = None
@@ -2099,9 +1972,7 @@ def test_artifact_descriptor_is_closed_when_ownership_transfer_fails(
             assert "injected artifact close failure" in captured.err
             assert "descriptor state uncertain; not retried" in captured.err
             assert artifact_path in captured.err
-        for entry in Path("/proc/self/fd").iterdir():
-            with suppress(FileNotFoundError):
-                assert not os.readlink(entry).startswith(str(overlay))
+        assert_no_overlay_fds(overlay)
         if failure_at == "fstat":
             assert "cleanup incomplete" in captured.err
             assert artifact_path in captured.err
@@ -2109,12 +1980,7 @@ def test_artifact_descriptor_is_closed_when_ownership_transfer_fails(
         else:
             assert not (overlay / "dev-util").exists()
     finally:
-        for entry in Path("/proc/self/fd").iterdir():
-            try:
-                if os.readlink(entry).startswith(str(overlay)):
-                    real_close(int(entry.name))
-            except FileNotFoundError:
-                pass
+        close_overlay_fds(overlay, real_close)
 
 
 @pytest.mark.parametrize("write_failure", [False, True])
@@ -2122,7 +1988,6 @@ def test_artifact_file_close_error_is_reported_without_masking_write_failure(
     overlay, monkeypatch, capsys, write_failure
 ):
     import errno
-    import os
 
     real_fdopen, real_fsync = os.fdopen, os.fsync
     artifact_path = None
@@ -2179,9 +2044,7 @@ def test_artifact_file_close_error_is_reported_without_masking_write_failure(
     else:
         assert "cleanup failed before publication" in captured.err
     assert not (overlay / "dev-util").exists()
-    for entry in Path("/proc/self/fd").iterdir():
-        with suppress(FileNotFoundError):
-            assert not os.readlink(entry).startswith(str(overlay))
+    assert_no_overlay_fds(overlay)
 
 
 @pytest.mark.parametrize("existing_category", [False, True])
@@ -2189,7 +2052,6 @@ def test_artifact_file_close_error_is_reported_without_masking_write_failure(
 def test_final_attachment_io_failure_rolls_back_and_allows_retry(
     overlay, monkeypatch, capsys, existing_category, failure_at
 ):
-    import os
 
     category = overlay / "dev-util"
     target = category / "example-bin"
@@ -2242,7 +2104,6 @@ def test_final_attachment_io_failure_rolls_back_and_allows_retry(
 def test_failed_postpublication_verification_preserves_and_reports_residual_outputs(
     overlay, tmp_path, monkeypatch, capsys, mutation
 ):
-    import os
 
     target = overlay / "dev-util/example-bin"
     artifact = target / "example-bin-1.2.3.ebuild"
@@ -2314,7 +2175,6 @@ def test_failed_postpublication_verification_preserves_and_reports_residual_outp
 def test_atomic_publication_never_replaces_a_racing_target(
     overlay, tmp_path, monkeypatch, capsys, racer
 ):
-    import os
 
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -2349,7 +2209,6 @@ def test_atomic_publication_never_replaces_a_racing_target(
 def test_category_swap_during_write_does_not_follow_or_recursively_delete_symlink(
     overlay, tmp_path, monkeypatch, capsys, existing_category
 ):
-    import os
 
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -2385,7 +2244,6 @@ def test_category_swap_during_write_does_not_follow_or_recursively_delete_symlin
 def test_staging_directory_swapped_for_symlink_is_not_traversed_on_cleanup(
     overlay, tmp_path, monkeypatch, capsys
 ):
-    import os
 
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -2415,7 +2273,6 @@ def test_staging_directory_swapped_for_symlink_is_not_traversed_on_cleanup(
 
 
 def test_cleanup_preserves_another_writers_replaced_file(overlay, monkeypatch, capsys):
-    import os
 
     real_fsync = os.fsync
     replaced = False
@@ -2445,7 +2302,6 @@ def test_cleanup_preserves_another_writers_replaced_file(overlay, monkeypatch, c
 def test_stat_failure_after_mkdir_preserves_unidentified_entry_and_reports_exact_path(
     overlay, tmp_path, monkeypatch, capsys, directory_kind, replaced
 ):
-    import os
 
     real_mkdir, real_stat, real_rmdir = os.mkdir, os.stat, os.rmdir
     created_path: Path | None = None
@@ -2502,7 +2358,6 @@ def test_stat_failure_after_mkdir_preserves_unidentified_entry_and_reports_exact
 
 
 def test_io_failure_opening_new_category_cleans_the_empty_owned_directory(overlay, monkeypatch):
-    import os
 
     real_open = os.open
 
@@ -2673,34 +2528,26 @@ def test_launcher_runs_offline_preview_write_and_refusal_from_another_directory(
     import xml.etree.ElementTree as ET
 
     launcher = Path(__file__).resolve().parents[1] / "bin/create-ebuild"
-    preview = subprocess.run(
-        [str(launcher), *arguments(overlay)],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+
+    def launch(*flags):
+        return subprocess.run(
+            [str(launcher), *arguments(overlay, *flags)],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    preview = launch()
     assert preview.returncode == 0, preview.stderr
     assert "Preview only" in preview.stdout
     assert not (overlay / "dev-util").exists()
-    applied = subprocess.run(
-        [str(launcher), *arguments(overlay, "--write")],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    applied = launch("--write")
     assert applied.returncode == 0, applied.stderr
     package = overlay / "dev-util/example-bin"
     assert ET.parse(package / "metadata.xml").findtext("maintainer/email") == "owner@example.org"
     before = {p.name: p.read_bytes() for p in package.iterdir()}
-    refused = subprocess.run(
-        [str(launcher), *arguments(overlay, "--write")],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    refused = launch("--write")
     assert refused.returncode == 1
     assert "already exists" in refused.stderr
     assert {p.name: p.read_bytes() for p in package.iterdir()} == before
@@ -2709,7 +2556,6 @@ def test_launcher_runs_offline_preview_write_and_refusal_from_another_directory(
 @pytest.mark.parametrize("import_source", ["cwd", "pythonpath"])
 @pytest.mark.parametrize("mode", ["--dry-run", "--write"])
 def test_launcher_never_imports_checkout_or_pythonpath_code(overlay, tmp_path, import_source, mode):
-    import os
     import subprocess
 
     shadow = overlay if import_source == "cwd" else tmp_path / "external-imports"

@@ -100,20 +100,19 @@ def test_check_accepts_complete_runtime_without_writes_or_execution(home, helper
     version = value["activeVersion"] if value else VERSION
     runtime(home, version)
     state(home, value)
-    before = {
-        p: (p.stat().st_mode, p.stat().st_mtime_ns, p.read_bytes())
-        for p in home.rglob("*")
-        if p.is_file()
-    }
+
+    def snapshot():
+        return {
+            p: (p.stat().st_mode, p.stat().st_mtime_ns, p.read_bytes())
+            for p in home.rglob("*")
+            if p.is_file()
+        }
+
+    before = snapshot()
     result = invoke(home, "check")
     assert result.returncode == 0, result.stderr
     assert result.stdout == version + "\n"
-    after = {
-        p: (p.stat().st_mode, p.stat().st_mtime_ns, p.read_bytes())
-        for p in home.rglob("*")
-        if p.is_file()
-    }
-    assert after == before
+    assert snapshot() == before
     assert not (home / "userdata").exists()
 
 
@@ -142,7 +141,6 @@ def test_check_rejects_damaged_runtime(home, damage, invoke):
     assert invoke(home, "check").returncode != 0
 
 
-@pytest.mark.parametrize("helper", ["-r4", "-r6"], indirect=True)
 @pytest.mark.parametrize("token", ["NaN", "Infinity", "01", "+1", ".1", "1."])
 def test_check_rejects_non_json_tokens_accepted_by_jq(home, token, invoke):
     runtime(home, UPDATED_VERSION)
@@ -631,7 +629,6 @@ def test_check_rejects_fifo_state_without_hanging(home, helper):
     assert "initialize" not in result.stderr.lower()
 
 
-@pytest.mark.parametrize("helper", ["-r4", "-r6"], indirect=True)
 @pytest.mark.parametrize("dangling", [False, True], ids=["regular-target", "dangling"])
 def test_r4_check_rejects_final_state_symlink(home, sandbox, invoke, dangling):
     runtime(home)
@@ -648,7 +645,6 @@ def test_r4_check_rejects_final_state_symlink(home, sandbox, invoke, dangling):
     assert path.is_symlink()
 
 
-@pytest.mark.parametrize("adapter", [("-r4", "-r4"), ("-r4", "-r5"), ("-r6", "-r6")], indirect=True)
 def test_r4_preflight_passes_through_fresh_setup_hint(home, sandbox, hook):
     runtime(home)
     result, events = hook(home, sandbox)
@@ -661,7 +657,6 @@ def test_r4_preflight_passes_through_fresh_setup_hint(home, sandbox, hook):
     assert not (home / "runtime/service-state.json").exists()
 
 
-@pytest.mark.parametrize("helper", ["-r4", "-r6"], indirect=True)
 @pytest.mark.parametrize("case", ["malformed", "unsupported", "incomplete", "inaccessible"])
 def test_r4_check_omits_fresh_setup_hint_for_other_failures(home, invoke, case):
     directory = runtime(home)

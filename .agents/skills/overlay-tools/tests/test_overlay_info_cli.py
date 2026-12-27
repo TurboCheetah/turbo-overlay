@@ -26,6 +26,14 @@ def make_overlay(root: Path, *, name: str = "fixture-overlay") -> Path:
     return root
 
 
+def file_snapshot(root: Path):
+    return {
+        path.relative_to(root): (path.read_bytes(), path.stat().st_mtime_ns)
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+
+
 def invoke(root: Path, capsys, *flags: str):
     from overlay_tools.cli.overlay_info import main
 
@@ -90,10 +98,10 @@ def public_wrapper(request, tmp_path):
     return tools / "bin/overlay-info"
 
 
-def run_public_wrapper(wrapper: Path, root: Path, flags: list[str]):
+def run_public_wrapper(wrapper: Path, root: Path, flags: list[str], *, cwd: Path | None = None):
     return subprocess.run(
         [str(wrapper), "--overlay-path", str(root), *flags],
-        cwd=root / "net-im/chat",
+        cwd=cwd or root / "net-im/chat",
         env={**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_OFFLINE": "1"},
         capture_output=True,
         text=True,
@@ -102,11 +110,14 @@ def run_public_wrapper(wrapper: Path, root: Path, flags: list[str]):
     )
 
 
-@pytest.mark.parametrize(
+output_modes = pytest.mark.parametrize(
     "flags",
     [[], ["--json"], ["--full"], ["--json", "--full"]],
     ids=["text", "json", "full-text", "full-json"],
 )
+
+
+@output_modes
 @pytest.mark.parametrize("target_tools", ["standalone", "copied-project", "linked-project"])
 def test_wrapper_verification_suggestions_use_only_available_target_tools(
     tmp_path, public_wrapper, flags, target_tools
@@ -130,11 +141,7 @@ def test_wrapper_verification_suggestions_use_only_available_target_tools(
             f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
             "raise RuntimeError('QA ran')\n"
         )
-    before = {
-        path.relative_to(root): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in root.rglob("*")
-        if path.is_file()
-    }
+    before = file_snapshot(root)
 
     result = run_public_wrapper(public_wrapper, root, flags)
 
@@ -175,18 +182,10 @@ def test_wrapper_verification_suggestions_use_only_available_target_tools(
     assert verification == expected
     assert all(Path(item["cwd"]).is_dir() for item in verification)
     assert not marker.exists()
-    assert before == {
-        path.relative_to(root): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in root.rglob("*")
-        if path.is_file()
-    }
+    assert before == file_snapshot(root)
 
 
-@pytest.mark.parametrize(
-    "flags",
-    [[], ["--json"], ["--full"], ["--json", "--full"]],
-    ids=["text", "json", "full-text", "full-json"],
-)
+@output_modes
 @pytest.mark.parametrize("content", [b"EAPI=7\n", b"\xff"], ids=["literal", "no-content-read"])
 def test_wrapper_reserved_trees_never_contribute_packages_or_eapi(
     tmp_path, public_wrapper, flags, content
@@ -241,11 +240,7 @@ def test_wrapper_reserved_trees_never_contribute_packages_or_eapi(
         assert f"{reserved}/pkg" not in result.stdout
 
 
-@pytest.mark.parametrize(
-    "flags",
-    [[], ["--json"], ["--full"], ["--json", "--full"]],
-    ids=["text", "json", "full-text", "full-json"],
-)
+@output_modes
 @pytest.mark.parametrize("kind", ["directory-link", "broken-link", "loop-link", "nested-directory"])
 def test_wrapper_ignores_non_eclass_entries_without_traversal(
     tmp_path, public_wrapper, flags, kind
@@ -382,11 +377,7 @@ def test_nearest_invalid_marker_is_not_rescued_by_ancestor(
     assert str(marker) in output.err
 
 
-@pytest.mark.parametrize(
-    "flags",
-    [[], ["--json"], ["--full"], ["--json", "--full"]],
-    ids=["text", "json", "full-text", "full-json"],
-)
+@output_modes
 @pytest.mark.parametrize("kind", ["valid", "invalid-utf8", "broken", "loop"])
 def test_nearest_profiles_directory_link_fails_before_reading_or_ancestor_fallback(
     tmp_path, capsys, flags, kind
@@ -416,11 +407,7 @@ def test_nearest_profiles_directory_link_fails_before_reading_or_ancestor_fallba
     assert "Outside secret" not in output.err
 
 
-@pytest.mark.parametrize(
-    "flags",
-    [[], ["--json"], ["--full"], ["--json", "--full"]],
-    ids=["text", "json", "full-text", "full-json"],
-)
+@output_modes
 @pytest.mark.parametrize("content", ["valid", "invalid-utf8", "invalid-policy"])
 def test_metadata_parent_link_fails_before_layout_or_policy_reads(tmp_path, capsys, flags, content):
     root = make_overlay(tmp_path / "overlay")
@@ -779,11 +766,7 @@ def test_mask_fifo_fails_in_full_mode_and_stays_ignored_in_summary(tmp_path, fla
         assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    "flags",
-    [[], ["--json"], ["--full"], ["--json", "--full"]],
-    ids=["text", "json", "full-text", "full-json"],
-)
+@output_modes
 @pytest.mark.parametrize("relative", ["README-link", "dev-util/README-link"])
 @pytest.mark.parametrize("kind", ["invalid-utf8", "unreadable", "fifo"])
 def test_inventory_ignores_confirmed_non_directory_links_without_reading_targets(
@@ -1072,11 +1055,7 @@ def test_git_executable_filters_are_unchecked_without_execution_or_repository_wr
         git(root, "config", include_key, str(config))
     # Equal size changes still require Git to compare content and invoke filters.
     (root / "net-im/chat/chat-3.ebuild").write_text("EAPI=7\n")
-    before = {
-        str(path.relative_to(root)): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in root.rglob("*")
-        if path.is_file()
-    }
+    before = file_snapshot(root)
 
     flags = ["--json", "--full"] if full else ["--json"]
     code, output = invoke(root, capsys, *flags)
@@ -1090,11 +1069,7 @@ def test_git_executable_filters_are_unchecked_without_execution_or_repository_wr
         "dirty": None,
         "reason": "Git inspection skipped: executable clean/process filter configured",
     }
-    assert before == {
-        str(path.relative_to(root)): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in root.rglob("*")
-        if path.is_file()
-    }
+    assert before == file_snapshot(root)
 
 
 def test_git_filter_commands_from_inherited_environment_and_host_configs_are_ignored(
@@ -1194,11 +1169,7 @@ def test_submodule_filters_are_also_unchecked_before_content_comparison(
         initialize_git(repository)
     git(child, "config", f"filter.probe.{filter_kind}", str(script))
     (child / "net-im/chat/chat-3.ebuild").write_text("EAPI=7\n")
-    before = {
-        str(path.relative_to(root)): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in root.rglob("*")
-        if path.is_file()
-    }
+    before = file_snapshot(root)
 
     code, output = invoke(root, capsys, "--json")
 
@@ -1210,11 +1181,7 @@ def test_submodule_filters_are_also_unchecked_before_content_comparison(
         "dirty": None,
         "reason": "Git inspection skipped: executable clean/process filter configured",
     }
-    assert before == {
-        str(path.relative_to(root)): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in root.rglob("*")
-        if path.is_file()
-    }
+    assert before == file_snapshot(root)
 
 
 @pytest.mark.parametrize("full", [False, True])
@@ -1267,7 +1234,7 @@ def test_unreadable_inventory_directories_are_errors_not_empty_totals(
 
 
 @pytest.mark.parametrize("kind", ["directory-link", "file-link", "unreadable-directory"])
-@pytest.mark.parametrize("flags", [[], ["--json"], ["--full"], ["--json", "--full"]])
+@output_modes
 def test_local_eclass_inventory_fails_closed(tmp_path, capsys, kind, flags):
     root = make_overlay(tmp_path / "overlay")
     path = root / "eclass"
@@ -1525,29 +1492,17 @@ def test_wrapper_full_rejects_unreadable_mask_directories_without_partial_output
     blocked = mask / "nested" if nested else mask
     blocked.mkdir(exist_ok=True)
     (blocked / "deprecated").write_text("# Hidden mask\ndev-util/editor\n")
-    tools = Path(__file__).resolve().parents[1]
-    command = [str(tools / "bin/overlay-info"), "--overlay-path", str(root), *flags]
-    env = {**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_OFFLINE": "1"}
+    wrapper = Path(__file__).resolve().parents[1] / "bin/overlay-info"
     original_mode = blocked.stat().st_mode
     try:
         blocked.chmod(mode)
-        summary = subprocess.run(
-            command, cwd=tmp_path, env=env, capture_output=True, text=True, check=False, timeout=10
-        )
+        summary = run_public_wrapper(wrapper, root, flags, cwd=tmp_path)
         assert summary.returncode == 0, summary.stderr
         assert summary.stderr == ""
         assert "Hidden mask" not in summary.stdout
         assert "full_configuration" not in summary.stdout
         assert "full configuration" not in summary.stdout
-        full = subprocess.run(
-            [*command, "--full"],
-            cwd=tmp_path,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
+        full = run_public_wrapper(wrapper, root, [*flags, "--full"], cwd=tmp_path)
         assert full.returncode == 2, full.stdout
         assert full.stdout == ""
         assert full.stderr.startswith("overlay-info: error: ")
@@ -1559,15 +1514,7 @@ def test_wrapper_full_rejects_unreadable_mask_directories_without_partial_output
     finally:
         blocked.chmod(original_mode)
 
-    recovered = subprocess.run(
-        [*command, "--full"],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
+    recovered = run_public_wrapper(wrapper, root, [*flags, "--full"], cwd=tmp_path)
     assert recovered.returncode == 0, recovered.stderr
     assert recovered.stderr == ""
     assert "Hidden mask" in recovered.stdout
@@ -1596,24 +1543,12 @@ def test_wrapper_full_rejects_mask_directory_links_and_invalid_links(tmp_path, f
             (root / "alias").symlink_to(target)
             target = root / "alias"
     path.symlink_to(target)
-    tools = Path(__file__).resolve().parents[1]
-    command = [str(tools / "bin/overlay-info"), "--overlay-path", str(root), *flags]
-    env = {**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_OFFLINE": "1"}
+    wrapper = Path(__file__).resolve().parents[1] / "bin/overlay-info"
 
-    summary = subprocess.run(
-        command, cwd=tmp_path, env=env, capture_output=True, text=True, check=False, timeout=10
-    )
+    summary = run_public_wrapper(wrapper, root, flags, cwd=tmp_path)
     assert summary.returncode == 0, summary.stderr
     assert summary.stderr == ""
-    full = subprocess.run(
-        [*command, "--full"],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
+    full = run_public_wrapper(wrapper, root, [*flags, "--full"], cwd=tmp_path)
     assert full.returncode == 2
     assert full.stdout == ""
     assert full.stderr.startswith("overlay-info: error: ")
@@ -1641,12 +1576,8 @@ def test_wrapper_full_reports_sorted_nested_masks_and_preserves_file_symlink_rea
     target.write_bytes(b"# Linked\r\ndev-util/editor\r")
     (mask / "link").symlink_to(target)
     raw["profiles/package.mask/link"] = b"# Linked\r\ndev-util/editor\r"
-    tools = Path(__file__).resolve().parents[1]
-    command = [str(tools / "bin/overlay-info"), "--overlay-path", str(root), *flags, "--full"]
-    env = {**os.environ, "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_OFFLINE": "1"}
-    result = subprocess.run(
-        command, cwd=tmp_path, env=env, capture_output=True, text=True, check=False, timeout=10
-    )
+    wrapper = Path(__file__).resolve().parents[1] / "bin/overlay-info"
+    result = run_public_wrapper(wrapper, root, [*flags, "--full"], cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
     if "--json" in flags:
@@ -1706,9 +1637,7 @@ def test_wrapper_ignores_cwd_modules_and_python_startup_injection(tmp_path, from
     assert json.loads(result.stdout)["checkout"]["root"] == str(root)
 
 
-@pytest.mark.parametrize("from_overlay", [False, True])
-def test_wrapper_uses_its_own_source_without_bytecode_or_startup_writes(tmp_path, from_overlay):
-    tools = Path(__file__).resolve().parents[1]
+def copy_wrapper(tools, tmp_path):
     selected = tmp_path / "selected-tools"
     shutil.copytree(
         tools / "src", selected / "src", ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
@@ -1716,6 +1645,13 @@ def test_wrapper_uses_its_own_source_without_bytecode_or_startup_writes(tmp_path
     (selected / "bin").mkdir()
     shutil.copy2(tools / "bin/overlay-info", selected / "bin/overlay-info")
     shutil.copy2(tools / "pyproject.toml", selected / "pyproject.toml")
+    return selected
+
+
+@pytest.mark.parametrize("from_overlay", [False, True])
+def test_wrapper_uses_its_own_source_without_bytecode_or_startup_writes(tmp_path, from_overlay):
+    tools = Path(__file__).resolve().parents[1]
+    selected = copy_wrapper(tools, tmp_path)
     cli = selected / "src/overlay_tools/cli/overlay_info.py"
     cli.write_text(cli.read_text().replace('"Overlay context"', '"Selected tools source"'))
     root = make_overlay(tmp_path / "overlay")
@@ -1730,11 +1666,7 @@ def test_wrapper_uses_its_own_source_without_bytecode_or_startup_writes(tmp_path
     (hostile / "overlay_info.py").write_text(
         f"from pathlib import Path\nPath({str(marker)!r}).touch()\nprint('checkout script')\n"
     )
-    source_before = {
-        path.relative_to(selected): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in selected.rglob("*")
-        if path.is_file()
-    }
+    source_before = file_snapshot(selected)
 
     result = subprocess.run(
         [str(selected / "bin/overlay-info"), "--overlay-path", str(root)],
@@ -1758,22 +1690,12 @@ def test_wrapper_uses_its_own_source_without_bytecode_or_startup_writes(tmp_path
     assert list(selected.rglob("__pycache__")) == []
     assert not (selected / ".venv").exists()
     assert not (selected / "uv.lock").exists()
-    assert source_before == {
-        path.relative_to(selected): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in selected.rglob("*")
-        if path.is_file()
-    }
+    assert source_before == file_snapshot(selected)
 
 
 def test_documented_inspection_uses_isolated_startup_and_own_source(tmp_path):
     tools = Path(__file__).resolve().parents[1]
-    selected = tmp_path / "selected-tools"
-    shutil.copytree(
-        tools / "src", selected / "src", ignore=shutil.ignore_patterns("__pycache__", "*.pyc")
-    )
-    (selected / "bin").mkdir()
-    shutil.copy2(tools / "bin/overlay-info", selected / "bin/overlay-info")
-    shutil.copy2(tools / "pyproject.toml", selected / "pyproject.toml")
+    selected = copy_wrapper(tools, tmp_path)
     context = selected / "src/overlay_tools/core/context.py"
     context.write_text(context.read_text().replace('"schema_version": 1', '"schema_version": 99'))
     root = make_overlay(tmp_path / "overlay")
@@ -1802,11 +1724,7 @@ def test_documented_inspection_uses_isolated_startup_and_own_source(tmp_path):
         command = shlex.split(example)
         command[0] = str(selected / "bin/overlay-info")
     command = [str(root) if token == "/path/to/checkout" else token for token in command]
-    before = {
-        path.relative_to(selected): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in selected.rglob("*")
-        if path.is_file()
-    }
+    before = file_snapshot(selected)
 
     result = subprocess.run(
         command,
@@ -1829,11 +1747,7 @@ def test_documented_inspection_uses_isolated_startup_and_own_source(tmp_path):
     data = json.loads(result.stdout)
     assert data["schema_version"] == 99
     assert data["checkout"]["root"] == str(root)
-    assert before == {
-        path.relative_to(selected): (path.read_bytes(), path.stat().st_mtime_ns)
-        for path in selected.rglob("*")
-        if path.is_file()
-    }
+    assert before == file_snapshot(selected)
     assert list(selected.rglob("__pycache__")) == []
 
 
@@ -2002,14 +1916,18 @@ def test_git_partial_checkout_does_not_lazy_fetch_missing_objects(tmp_path, caps
     assert not marker.exists()
 
 
+def configure_terminal(monkeypatch, width):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.setenv("COLUMNS", str(width))
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+
 def test_terminal_summary_preserves_limits_and_json(tmp_path, capsys, monkeypatch):
     from overlay_tools.cli import overlay_info
 
     root = make_overlay(tmp_path)
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    monkeypatch.setenv("TERM", "xterm")
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setenv("COLUMNS", "100")
+    configure_terminal(monkeypatch, 100)
     code, output = invoke(root, capsys)
     assert code == 0 and "\x1b[" in output.out
     assert "\x1b[36mdev-util\x1b[0m/\x1b[1;35meditor\x1b[0m" in output.out
@@ -2097,10 +2015,7 @@ def test_terminal_versions_and_untrusted_names_are_literal(tmp_path, monkeypatch
     package = root / "dev-util/[bold]:rocket:"
     package.mkdir()
     (package / "tool-2.3-r1.ebuild").write_text("EAPI=8\n")
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    monkeypatch.setenv("TERM", "xterm")
-    monkeypatch.setenv("COLUMNS", "28")
-    monkeypatch.delenv("NO_COLOR", raising=False)
+    configure_terminal(monkeypatch, 28)
     code, result = invoke(root, capsys, "--full")
     assert code == 0 and "[bold]:rocket:" in result.out
     plain_rows = re.sub(r"\x1b\[[0-9;]*m", "", result.out).splitlines()
@@ -2123,10 +2038,7 @@ def test_terminal_exclusions_merge_samples_and_keep_warnings(tmp_path, monkeypat
     policy["dev-util/editor"] = "[bold]manual[/bold] :rocket:\x1b[2J"
     policy["net-im/chat"] = "x" * 250
     (root / "metadata/update-exclusions.json").write_text(json.dumps(policy))
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    monkeypatch.setenv("TERM", "xterm")
-    monkeypatch.setenv("COLUMNS", str(width))
-    monkeypatch.delenv("NO_COLOR", raising=False)
+    configure_terminal(monkeypatch, width)
 
     code, output = invoke(root, capsys)
     assert code == 0 and "\x1b[2J" not in output.out, output.err
@@ -2146,10 +2058,7 @@ def test_terminal_suggested_command_preserves_shell_quoting(tmp_path, capsys, mo
     launcher = root / ".agents/skills/overlay-tools/bin/test-ebuild"
     launcher.parent.mkdir(parents=True)
     launcher.touch()
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
-    monkeypatch.setenv("TERM", "xterm")
-    monkeypatch.setenv("COLUMNS", "40")
-    monkeypatch.delenv("NO_COLOR", raising=False)
+    configure_terminal(monkeypatch, 40)
 
     code, output = invoke(root, capsys, "--full")
     assert code == 0 and "\x1b[" in output.out
