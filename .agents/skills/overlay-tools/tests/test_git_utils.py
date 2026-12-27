@@ -28,6 +28,10 @@ class TestIsGitRepo:
         monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
         assert is_git_repo(tmp_path) is False
 
+    def test_rejects_bare_repository(self, tmp_path):
+        run(["git", "init", "--bare", "-q"], cwd=tmp_path, check=True)
+        assert is_git_repo(tmp_path) is False
+
 
 class TestGitCurrentBranch:
     def test_returns_branch_name(self, tmp_path):
