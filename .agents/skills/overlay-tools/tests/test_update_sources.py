@@ -34,11 +34,12 @@ def test_find_source_match_returns_first_matching_source():
         homepage=None,
     )
 
-    result = find_source_match(context, sources=(DummySource(),))
+    first = DummySource()
+    result = find_source_match(context, sources=(first, DummySource()))
 
     assert result is not None
     source, match = result
-    assert source.name == "dummy"
+    assert source is first
     assert match.source_name == "dummy"
     assert match.source_url == "https://example.invalid/latest"
 
@@ -59,7 +60,7 @@ class TestHayaseUpdateSource:
         source = HayaseUpdateSource()
         context = PackageSourceContext(
             category="media-video",
-            name="hayase-bin",
+            name="not-obvious",
             src_uri="https://api.hayase.watch/files/linux-hayase-${PV}-linux.deb",
             homepage=None,
         )

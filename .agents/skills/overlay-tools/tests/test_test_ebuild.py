@@ -190,6 +190,9 @@ def test_run_ebuild_image_dir(path: str, pf: str) -> None:
     result = run_ebuild_fn("image_dir_for", path, env={"PORTAGE_TMPDIR": "/tmp/x"})
     category = path.split("/")[0]
     assert result.stdout == f"/tmp/x/portage/{category}/{pf}/image\n"
+
+
+def test_run_ebuild_image_dir_rejects_mismatched_package() -> None:
     for bad in ("net-im/goofcord/other-1.ebuild", "net-im/goofcord/goofcord-extra-1.ebuild"):
         assert run_ebuild_fn("image_dir_for", bad).returncode == 1
 

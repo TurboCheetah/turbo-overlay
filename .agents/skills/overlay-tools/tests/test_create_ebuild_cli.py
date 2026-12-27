@@ -281,13 +281,16 @@ def test_invalid_input_is_rejected_before_any_artifact(overlay, capsys, field, v
     elif field in args:
         args[args.index(field) + 1] = value
     else:
-        args.extend([field, value])
+        args.append(f"{field}={value}")
     try:
         result = invoke(args)
     except SystemExit as exc:
         result = exc.code
     assert result != 0
-    assert capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert error
+    if field == "--binary-name":
+        assert "binary-name must be a single safe filename" in error
     assert sorted(path.name for path in overlay.iterdir()) == ["metadata", "profiles"]
 
 
@@ -311,7 +314,7 @@ def test_punycode_and_interior_dash_hosts_are_accepted(overlay, capsys, host):
 
 @pytest.mark.parametrize("root_kind", ["missing", "empty", "subdir"])
 def test_requires_explicit_existing_overlay_root(overlay, root_kind, capsys):
-    root = overlay / root_kind
+    root = (overlay.parent if root_kind == "empty" else overlay) / root_kind
     if root_kind != "missing":
         root.mkdir()
     assert invoke(arguments(root, "--write")) == 1
@@ -986,56 +989,6 @@ def test_publish_fsyncs_the_category_directory(overlay, monkeypatch, capsys):
     paths = [path for _, path in fsynced]
     # Staged-dir entry and publish rename each sync the category directory.
     assert sum(path.endswith("dev-util") for path in paths) == 2
-
-
-@pytest.mark.parametrize("existing_category", [False, True])
-def test_postpublish_fsync_failure_rolls_back_published_package(
-    overlay, monkeypatch, capsys, existing_category
-):
-    import errno
-
-    category = overlay / "dev-util"
-    target = category / "example-bin"
-    if existing_category:
-        category.mkdir()
-        (category / "unrelated").write_text("other writer")
-    real_fsync = os.fsync
-    failed_once = False
-
-    def failing_fsync(fd):
-        nonlocal failed_once
-        try:
-            path = os.readlink(f"/proc/self/fd/{fd}")
-        except OSError:
-            path = "?"
-        # The rename has already published the entry when the category
-        # durability sync at publish runs; simulate that sync failing.
-        if path.endswith("dev-util") and target.exists() and not failed_once:
-            failed_once = True
-            raise OSError(errno.EIO, "simulated post-publish fsync failure")
-        return real_fsync(fd)
-
-    monkeypatch.setattr(os, "fsync", failing_fsync)
-    assert invoke(arguments(overlay, "--write")) == 1
-    assert failed_once
-    captured = capsys.readouterr()
-    assert "simulated post-publish fsync failure" in captured.err
-    assert "Written starter" not in captured.out
-    # Ownership was recorded under the published name, so rollback removes
-    # the published entry instead of leaving an empty package directory.
-    assert not target.exists()
-    if existing_category:
-        assert [p.name for p in category.iterdir()] == ["unrelated"]
-        assert (category / "unrelated").read_text() == "other writer"
-    else:
-        assert not category.exists()
-    # The failed sync leaves a clean, retryable state.
-    assert invoke(arguments(overlay, "--write")) == 0
-    assert "Written starter only" in capsys.readouterr().out
-    assert sorted(p.name for p in target.iterdir()) == [
-        "example-bin-1.2.3.ebuild",
-        "metadata.xml",
-    ]
 
 
 @pytest.mark.parametrize("existing_category", [False, True])

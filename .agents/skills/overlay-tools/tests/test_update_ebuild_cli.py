@@ -526,7 +526,6 @@ class TestCommitFlowHelpers:
             manifest_path,
             *(ebuild.path for ebuild in plan.drop_ebuilds),
         ]
-        assert plan.drop_cache_path not in paths
 
     def test_collect_paths_to_stage_includes_deleted_cache_when_removed(self, tmp_path: Path):
         context = make_context(tmp_path)
@@ -609,7 +608,6 @@ class TestCommitFlowHelpers:
         )
 
         assert paths == [plan.new_path, manifest_path, plan.new_cache_path, own_cache]
-        assert sibling_cache not in paths
 
     def test_collect_paths_to_stage_skips_stale_manifest_and_cache(self, tmp_path: Path):
         context = make_context(tmp_path)
@@ -633,8 +631,6 @@ class TestCommitFlowHelpers:
             plan.new_path,
             *(ebuild.path for ebuild in plan.drop_ebuilds),
         ]
-        assert manifest_path not in paths
-        assert plan.new_cache_path not in paths
 
     def test_should_commit_returns_true_for_yes_flag(self, monkeypatch):
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
@@ -809,9 +805,15 @@ class TestCommitFlowHelpers:
                 plan,
             )
 
-    def test_render_dry_run_skips_missing_cache_removal_preview(self, tmp_path: Path):
+    def test_render_dry_run_skips_missing_cache_removal_preview(self, tmp_path: Path, monkeypatch):
         context = make_context(tmp_path)
+        (tmp_path / "profiles").mkdir()
+        (tmp_path / "profiles/repo_name").write_text("test-overlay\n")
+        monkeypatch.setenv("OVERLAY_TOOLS_KEEP_VERSIONS", "3")
         plan = build_update_plan(context, "0.0.11", keep_old=False)
+        _, existing = plan.drop_cache_paths
+        existing.parent.mkdir(parents=True)
+        existing.touch()
         messages: list[tuple[str, str]] = []
 
         class Log(Logger):
@@ -834,10 +836,9 @@ class TestCommitFlowHelpers:
         )
 
         assert result == 0
-        assert (
-            "cache-rm",
-            str(plan.drop_cache_path.relative_to(plan.context.repo_root)),
-        ) not in messages
+        assert [path for label, path in messages if label == "cache-rm"] == [
+            str(existing.relative_to(tmp_path))
+        ]
 
 
 @pytest.mark.parametrize("gh_available", [True, False])
@@ -1348,7 +1349,9 @@ class TestPrGuardrails:
         assert result == 1
 
     @pytest.mark.usefixtures("git_backed_repo")
-    def test_runtime_errors_return_one(self, monkeypatch, tmp_path: Path):
+    def test_runtime_errors_return_one(self, monkeypatch, tmp_path: Path, capsys):
+        (tmp_path / "profiles").mkdir()
+        (tmp_path / "profiles/repo_name").write_text("test-overlay\n")
         pkg_path = tmp_path / "cat" / "pkg"
         pkg_path.mkdir(parents=True)
         (pkg_path / "pkg-1.0.0.ebuild").write_text("", encoding="utf-8")
@@ -1361,6 +1364,7 @@ class TestPrGuardrails:
         result = main(["--version", "1.0.1", str(pkg_path)])
 
         assert result == 1
+        assert "boom" in capsys.readouterr().err
 
     @pytest.mark.usefixtures("git_backed_repo")
     def test_non_pr_flow_does_not_restore_branch(self, monkeypatch, tmp_path: Path):

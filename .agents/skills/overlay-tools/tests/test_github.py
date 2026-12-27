@@ -23,8 +23,7 @@ class TestGitHubClient:
                 return httpx.Response(302, headers={"Location": "https://api.github.test/final"})
             return httpx.Response(200, json={"ok": True})
 
-        client = GitHubClient()
-        client.session = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+        client = github_client(handler)
 
         response = client.session.get("https://api.github.test/start")
 

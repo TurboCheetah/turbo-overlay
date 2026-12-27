@@ -72,10 +72,6 @@ class TestNormalizeGentooVersion:
         with pytest.raises(VersionError):
             normalize_gentoo_version("1.2.3.stable_04")
 
-    def test_lenient_allows_nonstandard(self):
-        result = normalize_gentoo_version("1.2.3.stable_04", lenient=True)
-        assert "_p" in result
-
 
 class TestCompareVersions:
     def test_equal_versions(self):

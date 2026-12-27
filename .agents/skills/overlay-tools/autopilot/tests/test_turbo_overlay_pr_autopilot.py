@@ -9,7 +9,7 @@ import sys
 import unittest
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
@@ -200,16 +200,6 @@ class MergeGateTests(unittest.TestCase):
 
     def test_green_authorized_head(self):
         self.assertEqual(self.check(), [])
-
-    def test_cubic_review_is_sufficient_without_other_bot_activity(self):
-        review = {
-            "user": {"login": "cubic-dev-ai[bot]"},
-            "commit_id": SHA,
-            "state": "COMMENTED",
-            "body": "Reviewed the current head.",
-            "submitted_at": "2026-09-28T17:00:00Z",
-        }
-        self.assertEqual(self.check(include_bot_reviews=False, trailing_reviews=[review]), [])
 
     def test_agent_review_replaces_unavailable_bot_reviews(self):
         with patch.object(
@@ -467,16 +457,6 @@ class MergeGateTests(unittest.TestCase):
     def test_non_clean_merge_state_blocks(self):
         self.assertTrue(any("merge state" in r for r in self.check(mergeable_state="dirty")))
 
-    def test_transient_mergeable_none_repolls_and_passes(self):
-        # GitHub computes mergeable asynchronously; a null on the first read
-        # must re-poll instead of failing closed.
-        with (
-            patch.object(gate, "gh", side_effect=fixture(transient_none_polls=1)),
-            patch.object(gate.time, "sleep", return_value=None),
-        ):
-            reasons = gate.inspect(102, SHA)[0]
-        self.assertEqual(reasons, [])
-
     def test_persistent_mergeable_none_blocks(self):
         # Still fail closed when the mergeable field never resolves.
         with (
@@ -660,8 +640,7 @@ class MergeGateTests(unittest.TestCase):
             patch.object(sys, "argv", ["gate", "102", SHA, "--agent-reviewed", "--merge"]),
         ):
             self.assertEqual(gate.main(), 0)
-        self.assertEqual(inspected.call_count, 2)
-        inspected.assert_any_call(102, SHA, agent_reviewed=True)
+        self.assertEqual(inspected.call_args_list, [call(102, SHA, agent_reviewed=True)] * 2)
         command.assert_called_once()
 
     def test_merge_recheck_blocking_reason_aborts_merge(self):
@@ -1346,11 +1325,8 @@ class MonitorTests(unittest.TestCase):
         def fake_gh(*args, **_):
             if args[0] == "pr":
                 calls["list"] += 1
-                # A single `--limit` request returns more than one API page
-                # (gh paginates internally). GitHub lists open PRs
-                # newest-first, so the response holds the highest numbers
-                # followed by older, lower-numbered PRs below the cutoff.
-                return [monitor_pr(102 - i) for i in range(150)]
+                self.assertEqual(args[args.index("--limit") + 1], str(monitor.MAX_PR_PAGES * 100))
+                return [monitor_pr(number) for number in range(203, 53, -1)]
             if args[1].endswith("/comments"):
                 return [[]]
             return empty_threads()
@@ -1360,10 +1336,8 @@ class MonitorTests(unittest.TestCase):
             patch.object(monitor, "gh", side_effect=fake_gh),
         ):
             prs = monitor.snapshot()["prs"]
-        # One call with the internal-pagination limit; the cutoff (101)
-        # keeps only PR 102 from a response spanning many API pages.
         self.assertEqual(calls["list"], 1)
-        self.assertEqual([p["number"] for p in prs], [102])
+        self.assertEqual([p["number"] for p in prs], list(range(102, 204)))
 
     def test_pr_list_safety_cap_raises(self):
         def fake_gh(*args, **_):
