@@ -90,7 +90,6 @@ class TestGitHubClientChannelLookup:
 
     def test_nightly_channel_reads_channel_cache(self, tmp_path):
         cache_dir = tmp_path / "cache"
-        cache_dir.mkdir()
         client = GitHubClient(cache_dir=cache_dir)
         client._write_cache(
             "x/t3code",
@@ -156,7 +155,6 @@ class TestGitHubClientChannelLookup:
 class TestGitHubClientCache:
     def test_cache_is_isolated_per_channel(self, tmp_path):
         cache_dir = tmp_path / "cache"
-        cache_dir.mkdir()
         client = GitHubClient(cache_dir=cache_dir)
 
         client._write_cache(
@@ -189,7 +187,6 @@ class TestGitHubClientCache:
 
     def test_read_cache_re_normalizes_tag(self, tmp_path):
         cache_dir = tmp_path / "cache"
-        cache_dir.mkdir()
         client = GitHubClient(cache_dir=cache_dir)
         cache_path = client._get_cache_path("example/tool")
         assert cache_path is not None
@@ -211,7 +208,6 @@ class TestGitHubClientCache:
 
     def test_cache_keys_do_not_collide(self, tmp_path):
         cache_dir = tmp_path / "cache"
-        cache_dir.mkdir()
         client = GitHubClient(cache_dir=cache_dir)
 
         cases = [

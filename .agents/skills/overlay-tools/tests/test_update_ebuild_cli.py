@@ -337,16 +337,12 @@ class TestCommitFlowHelpers:
         context = make_context(tmp_path)
         plan = build_update_plan(context, "0.0.11", keep_old=False)
 
-        class Log(Logger):
-            def __init__(self) -> None:
-                super().__init__(quiet=True)
-
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_has_changes", lambda repo_root: True
         )
 
         with pytest.raises(RuntimeError, match="Working tree has uncommitted changes"):
-            prepare_pr_branch(Log(), plan)
+            prepare_pr_branch(Logger(quiet=True), plan)
 
     def test_prepare_pr_branch_uses_fetched_base_for_stale_remote_branch(
         self, monkeypatch, tmp_path: Path
@@ -354,19 +350,6 @@ class TestCommitFlowHelpers:
         context = make_context(tmp_path)
         plan = build_update_plan(context, "0.0.11", keep_old=False)
         calls: list[tuple[str, str, str | None]] = []
-
-        class Log(Logger):
-            def __init__(self) -> None:
-                super().__init__(quiet=True)
-
-            def step(self, label: str, message: str, **_kwargs: Any) -> None:
-                calls.append((label, message, None))
-
-            def warning(self, message: str, **_kwargs: Any) -> None:
-                pass
-
-            def info(self, message: str, **_kwargs: Any) -> None:
-                pass
 
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_has_changes", lambda repo_root: False
@@ -395,7 +378,7 @@ class TestCommitFlowHelpers:
             "overlay_tools.cli.update_ebuild.run",
             lambda cmd, cwd, **kwargs: CompletedProcess(cmd, 0, stdout="fetched-base\n"),
         )
-        feature_branch, existing_pr, pr_head = prepare_pr_branch(Log(), plan)
+        feature_branch, existing_pr, pr_head = prepare_pr_branch(Logger(quiet=True), plan)
 
         assert feature_branch == context.feature_branch
         assert existing_pr is None
@@ -407,19 +390,6 @@ class TestCommitFlowHelpers:
         context = make_context(tmp_path)
         plan = build_update_plan(context, "0.0.11", keep_old=False)
         calls: list[tuple[str, str, str | None]] = []
-
-        class Log(Logger):
-            def __init__(self) -> None:
-                super().__init__(quiet=True)
-
-            def step(self, label: str, message: str, **_kwargs: Any) -> None:
-                calls.append((label, message, None))
-
-            def warning(self, message: str, **_kwargs: Any) -> None:
-                pass
-
-            def info(self, message: str, **_kwargs: Any) -> None:
-                pass
 
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_has_changes", lambda repo_root: False
@@ -442,7 +412,7 @@ class TestCommitFlowHelpers:
             RuntimeError,
             match=f"Failed to fetch origin/{context.base_branch}.*{context.feature_branch}",
         ):
-            prepare_pr_branch(Log(), plan)
+            prepare_pr_branch(Logger(quiet=True), plan)
 
         assert ("fetch", context.base_branch, None) in calls
 
@@ -456,19 +426,6 @@ class TestCommitFlowHelpers:
             state="OPEN",
             head_ref=context.feature_branch,
         )
-
-        class Log(Logger):
-            def __init__(self) -> None:
-                super().__init__(quiet=True)
-
-            def step(self, label: str, message: str, **_kwargs: Any) -> None:
-                calls.append((label, message))
-
-            def warning(self, message: str, **_kwargs: Any) -> None:
-                pass
-
-            def info(self, message: str, **_kwargs: Any) -> None:
-                pass
 
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.git_has_changes", lambda repo_root: False
@@ -497,7 +454,7 @@ class TestCommitFlowHelpers:
             "overlay_tools.cli.update_ebuild.run",
             lambda cmd, cwd: CompletedProcess(cmd, 0, stdout="fetched-head\n"),
         )
-        feature_branch, existing_pr, pr_head = prepare_pr_branch(Log(), plan)
+        feature_branch, existing_pr, pr_head = prepare_pr_branch(Logger(quiet=True), plan)
 
         assert feature_branch == context.feature_branch
         assert existing_pr == pr_ref
@@ -635,15 +592,8 @@ class TestCommitFlowHelpers:
     def test_should_commit_returns_true_for_yes_flag(self, monkeypatch):
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
 
-        class StubLog(Logger):
-            def __init__(self) -> None:
-                super().__init__(quiet=True)
-
-            def info(self, message: str, **_kwargs: Any) -> None:
-                pass
-
         assert should_commit(
-            log=StubLog(),
+            log=Logger(quiet=True),
             args=argparse.Namespace(yes=True, pr=False),
         )
 
@@ -670,32 +620,14 @@ class TestCommitFlowHelpers:
         plan = build_update_plan(context, "0.0.11", keep_old=False)
         plan.new_path.write_text("", encoding="utf-8")
 
-        class Log(Logger):
-            def __init__(self) -> None:
-                super().__init__(quiet=True)
-
-            def step(self, label: str, message: str, **_kwargs: Any) -> None:
-                pass
-
-            def success(self, message: str, **_kwargs: Any) -> None:
-                pass
-
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.run_ebuild_manifest",
             lambda path: None,
         )
-        monkeypatch.setattr(
-            "overlay_tools.cli.update_ebuild.run_egencache_update",
-            lambda repo_root, repo_name, atom: plan.new_cache_path.parent.mkdir(
-                parents=True, exist_ok=True
-            ),
-        )
-        plan.new_cache_path.parent.mkdir(parents=True, exist_ok=True)
-        plan.new_cache_path.write_text("", encoding="utf-8")
 
         with pytest.raises(RuntimeError, match=r"Manifest update failed .*did not create Manifest"):
             update_manifest_and_cache(
-                Log(),
+                Logger(quiet=True),
                 argparse.Namespace(skip_manifest=False, skip_git=False),
                 plan,
             )
@@ -766,19 +698,6 @@ class TestCommitFlowHelpers:
         plan = build_update_plan(context, "0.0.11", keep_old=False)
         plan.new_path.write_text("", encoding="utf-8")
 
-        class Log(Logger):
-            def __init__(self) -> None:
-                super().__init__(quiet=True)
-
-            def step(self, label: str, message: str, **_kwargs: Any) -> None:
-                pass
-
-            def success(self, message: str, **_kwargs: Any) -> None:
-                pass
-
-            def warning(self, message: str, **_kwargs: Any) -> None:
-                pass
-
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.run_ebuild_manifest",
             lambda path: (path.parent / "Manifest").write_text("", encoding="utf-8"),
@@ -800,7 +719,7 @@ class TestCommitFlowHelpers:
             match=r"metadata/md5-cache update failed for .*unexpected parse failure",
         ):
             update_manifest_and_cache(
-                Log(),
+                Logger(quiet=True),
                 argparse.Namespace(skip_manifest=False, skip_git=False),
                 plan,
             )
@@ -1423,10 +1342,6 @@ class TestPrGuardrails:
         plan.new_cache_path.write_text("new cache\n", encoding="utf-8")
         calls: list[tuple[list[str], Path | None]] = []
 
-        class Log(Logger):
-            def __init__(self) -> None:
-                super().__init__(quiet=True)
-
         monkeypatch.setattr(
             "overlay_tools.cli.update_ebuild.run",
             lambda cmd, cwd=None, **_kwargs: (
@@ -1434,7 +1349,12 @@ class TestPrGuardrails:
             ),
         )
 
-        assert discard_partial_pr_changes(Log(), plan, preexisting_paths=preexisting_paths) is True
+        assert (
+            discard_partial_pr_changes(
+                Logger(quiet=True), plan, preexisting_paths=preexisting_paths
+            )
+            is True
+        )
 
         assert calls == [(["git", "reset", "--hard", "HEAD"], tmp_path)]
         assert not plan.new_path.exists()

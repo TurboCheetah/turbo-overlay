@@ -599,7 +599,6 @@ def test_check_rejects_fifo_state_without_hanging(home, helper):
     """A FIFO must be rejected instead of blocking OpenRC's preflight forever."""
     runtime(home)
     path = home / "runtime/service-state.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
     os.mkfifo(path)
     env = dict(os.environ, T3CODE_HOME=str(home), HOME=str(home.parent))
     try:
@@ -741,8 +740,6 @@ def test_r5_tailscale_service_lifecycle_and_readback(
     ids=["node-only-readback", "wrong-target", "wrong-port"],
 )
 def test_r5_tailscale_service_rejects_mismatched_readback(home, sandbox, hook, override):
-    runtime(home)
-    state(home)
     post, _ = hook(home, sandbox, "start_post", SERVICE_PROXY | override)
     assert post.returncode != 0
     assert "service target" in post.stderr.lower()
@@ -865,8 +862,6 @@ def test_r5_allows_supervisor_overrides_and_requires_localmount(home, sandbox, h
 def test_r6_start_post_cleans_up_when_readback_fails_or_mismatches(
     home, sandbox, hook, config, cleanup_args, stderr_text
 ):
-    runtime(home)
-    state(home)
     post, events = hook(home, sandbox, "start_post", config)
     assert post.returncode != 0
     assert stderr_text in post.stderr.lower()
@@ -886,8 +881,6 @@ def test_r6_start_post_cleans_up_when_readback_fails_or_mismatches(
 
 @pytest.mark.parametrize("adapter", [("-r6", "-r6")], indirect=True)
 def test_r6_start_post_stops_supervisor_when_readiness_fails(home, sandbox, hook):
-    runtime(home)
-    state(home)
     post, events = hook(home, sandbox, "start_post", PROXY | {"CURL_STATUS": "7"})
     assert post.returncode != 0
     assert any(e["command"] == "default_stop" for e in events)

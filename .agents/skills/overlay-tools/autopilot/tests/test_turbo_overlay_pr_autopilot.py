@@ -1026,9 +1026,7 @@ class MonitorTests(unittest.TestCase):
         def fake_gh(*args, **_):
             if args[0] == "pr":
                 return [pr]
-            if args[1].endswith("/comments"):
-                return [[]]
-            return empty_threads()
+            raise AssertionError("unexpected request after sweep deadline")
 
         with (
             patch.object(monitor, "CONFIG", Config()),

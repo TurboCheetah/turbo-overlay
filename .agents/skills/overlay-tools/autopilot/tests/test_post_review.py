@@ -34,8 +34,7 @@ class PostingTests(unittest.TestCase):
                 post_review.review_body(bad, SHA)
         with self.assertRaises(ValueError):
             post_review.review_body(base64.b64encode(b"a" * 24_001).decode(), SHA)
-        wrapped = base64.b64encode(b"## Finding\n- [x] fixed").decode()
-        self.assertIn("## Finding", post_review.review_body(wrapped[:8] + "\n" + wrapped[8:], SHA))
+        self.assertIn("## Finding", post_review.review_body(text[:8] + "\n" + text[8:], SHA))
 
     def test_summary_posts_and_verifies_exact_bot_author(self):
         body = post_review.review_body(base64.b64encode(b"## Finding").decode(), SHA)
