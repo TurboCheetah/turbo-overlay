@@ -1805,9 +1805,6 @@ def test_marker_descriptor_transfer_and_close_preserve_failure_without_retry_or_
         def __init__(self, source):
             self.source = source
 
-        def fileno(self):
-            return self.source.fileno()
-
         def read(self, count):
             if failure_at == "read":
                 raise OSError(errno.EIO, "original marker read failure")
@@ -1817,12 +1814,6 @@ def test_marker_descriptor_transfer_and_close_preserve_failure_without_retry_or_
             fd = self.source.fileno()
             self.source.close()
             fail_after_release(fd)
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            self.close()
 
     def fail_fdopen(fd, *args, **kwargs):
         if os.readlink(f"/proc/self/fd/{fd}") == str(marker_path):
@@ -1955,12 +1946,6 @@ def test_artifact_file_close_error_is_reported_without_masking_write_failure(
         def close(self):
             self.output.close()
             raise OSError(errno.EIO, "injected file-object close failure")
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            self.close()
 
     def failing_fdopen(fd, *args, **kwargs):
         nonlocal artifact_path

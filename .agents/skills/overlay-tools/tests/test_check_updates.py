@@ -44,7 +44,7 @@ def write_ebuild(path: Path, *, homepage: str = "https://hayase.watch/") -> None
     )
 
 
-def write_nightly_ebuild(path: Path, *, version: str, my_pv: str) -> None:
+def write_nightly_ebuild(path: Path, *, my_pv: str) -> None:
     path.write_text(
         "\n".join(
             [
@@ -153,15 +153,9 @@ class TestCheckChannelEbuildNightly:
         ebuild_path = pkg_path / "t3code-nightly-bin-0.0.37_pre202608301227.ebuild"
         write_nightly_ebuild(
             ebuild_path,
-            version="0.0.37_pre202608301227",
             my_pv="0.0.37-nightly.20260830.1227",
         )
         ebuild = EbuildName("t3code-nightly-bin", "0.0.37_pre202608301227", ebuild_path)
-        (pkg_path / "metadata.xml").write_text(
-            "<pkgmetadata><upstream>"
-            '<remote-id type="github">pingdotgg/t3code</remote-id>'
-            "</upstream></pkgmetadata>"
-        )
         return ebuild, pkg_path
 
     def test_nightly_my_pv_derives_nightly_channel(self):
